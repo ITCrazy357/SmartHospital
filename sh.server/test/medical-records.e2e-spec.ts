@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import * as models from '../src/models';
 import { UserEntity, AppointmentEntity, MedicalRecordEntity } from '../src/models';
 import { MedicalRecordsService } from '../src/medical-records/medical-records.service';
+import { AdminService } from '../src/admin/admin.service';
 const { runMigrations } = require('../scripts/migrate.cjs');
 const url = process.env.TEST_DATABASE_URL;
 const integration = url ? describe : describe.skip;
@@ -35,6 +36,23 @@ integration('medical records concurrency and rollback on PostgreSQL', () => {
   afterAll(async () => {
     if (db?.isInitialized) await db.destroy();
     if (client) { await client.query('SET search_path TO public'); if (schema) await client.query(`DROP SCHEMA "${schema}" CASCADE`); await client.end(); }
+  });
+  it('counts doctor records at Vietnam midnight and keeps the same chart day', async () => {
+    await db.query(`INSERT INTO medical_records(patient_id,doctor_id,diagnosis,created_at) VALUES
+      ($1,$2,'Included fixture','2026-12-10 17:00:00+00'),($1,$2,'Excluded fixture','2026-12-10 16:59:59+00')`, [patient,doctor]);
+    const stats=await service.statsForDoctor(doctor,'2026-12-11','2026-12-11');
+    expect(stats.totalRecords).toBe(1);
+    expect(stats.byDay).toEqual([{date:'2026-12-11',count:1}]);
+  });
+  it('uses Vietnam midnight consistently for payment lists, revenue totals and charts', async () => {
+    await db.query("INSERT INTO payments(appointment_id,amount,status,created_at) VALUES($1,50000,'paid','2026-12-10 17:00:00'),($1,70000,'paid','2026-12-10 16:59:59')",[appointment]);
+    await db.query("UPDATE appointments SET created_at='2026-12-10 17:00:00' WHERE id=$1",[appointment]);
+    const reports=new AdminService(null as any,null as any,null as any,null as any,db,{} as any);
+    const stats=await reports.getAdminStatsOverview('2026-12-11','2026-12-11');
+    expect(stats.totalRevenuePaid).toBe(50000);
+    expect(stats.revenueByDay).toEqual([{date:'2026-12-11',total:50000}]);
+    expect(stats.appointmentsInRange).toBe(1);
+    expect((await reports.listPaymentsForAdmin('2026-12-11','2026-12-11')).map(row=>row.amount)).toEqual([50000]);
   });
 
   it('two concurrent creates save only one record and one completion', async () => {

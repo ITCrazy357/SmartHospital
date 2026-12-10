@@ -517,8 +517,8 @@ export class AdminService {
        INNER JOIN users pat ON pat.id = a.user_id
        INNER JOIN users doc ON doc.id = a.doctor_id
        LEFT JOIN appointment_slots s ON s.id = a.slot_id
-       WHERE p.created_at >= ($1::date AT TIME ZONE $3)
-         AND p.created_at < (($2::date + INTERVAL '1 day') AT TIME ZONE $3)
+       WHERE p.created_at >= (($1::date::timestamp AT TIME ZONE $3) AT TIME ZONE 'UTC')
+         AND p.created_at < ((($2::date + INTERVAL '1 day') AT TIME ZONE $3) AT TIME ZONE 'UTC')
          AND ($4::text IS NULL OR p.status::text = $4::text)
        ORDER BY p.created_at DESC`,
       [from, to, STATS_TZ, status ?? null],
@@ -579,16 +579,16 @@ export class AdminService {
       `SELECT COALESCE(SUM(p.amount), 0)::numeric AS sum
        FROM payments p
        WHERE p.status::text = 'paid'
-         AND p.created_at >= ($1::date AT TIME ZONE $3)
-         AND p.created_at < (($2::date + INTERVAL '1 day') AT TIME ZONE $3)`,
+         AND p.created_at >= (($1::date::timestamp AT TIME ZONE $3) AT TIME ZONE 'UTC')
+         AND p.created_at < ((($2::date + INTERVAL '1 day') AT TIME ZONE $3) AT TIME ZONE 'UTC')`,
       p,
     )) as { sum: string }[];
 
     const countRows = (await this.dataSource.query(
       `SELECT p.status::text AS status, COUNT(*)::int AS cnt
        FROM payments p
-       WHERE p.created_at >= ($1::date AT TIME ZONE $3)
-         AND p.created_at < (($2::date + INTERVAL '1 day') AT TIME ZONE $3)
+       WHERE p.created_at >= (($1::date::timestamp AT TIME ZONE $3) AT TIME ZONE 'UTC')
+         AND p.created_at < ((($2::date + INTERVAL '1 day') AT TIME ZONE $3) AT TIME ZONE 'UTC')
        GROUP BY p.status`,
       p,
     )) as { status: string; cnt: number | string }[];
@@ -596,16 +596,16 @@ export class AdminService {
     const aptRow = (await this.dataSource.query(
       `SELECT COUNT(*)::int AS cnt
        FROM appointments a
-       WHERE a.created_at >= ($1::date AT TIME ZONE $3)
-         AND a.created_at < (($2::date + INTERVAL '1 day') AT TIME ZONE $3)`,
+       WHERE a.created_at >= (($1::date::timestamp AT TIME ZONE $3) AT TIME ZONE 'UTC')
+         AND a.created_at < ((($2::date + INTERVAL '1 day') AT TIME ZONE $3) AT TIME ZONE 'UTC')`,
       p,
     )) as { cnt: number | string }[];
 
     const distinctPatientsRow = (await this.dataSource.query(
       `SELECT COUNT(DISTINCT a.user_id)::int AS cnt
        FROM appointments a
-       WHERE a.created_at >= ($1::date AT TIME ZONE $3)
-         AND a.created_at < (($2::date + INTERVAL '1 day') AT TIME ZONE $3)`,
+       WHERE a.created_at >= (($1::date::timestamp AT TIME ZONE $3) AT TIME ZONE 'UTC')
+         AND a.created_at < ((($2::date + INTERVAL '1 day') AT TIME ZONE $3) AT TIME ZONE 'UTC')`,
       p,
     )) as { cnt: number | string }[];
 
@@ -617,8 +617,8 @@ export class AdminService {
       `SELECT COUNT(*)::int AS cnt
        FROM users u
        WHERE u.role = 'user'
-         AND u.created_at >= ($1::date AT TIME ZONE $3)
-         AND u.created_at < (($2::date + INTERVAL '1 day') AT TIME ZONE $3)`,
+         AND u.created_at >= (($1::date::timestamp AT TIME ZONE $3) AT TIME ZONE 'UTC')
+         AND u.created_at < ((($2::date + INTERVAL '1 day') AT TIME ZONE $3) AT TIME ZONE 'UTC')`,
       p,
     )) as { cnt: number | string }[];
 
@@ -627,12 +627,12 @@ export class AdminService {
          SELECT generate_series($1::date, $2::date, INTERVAL '1 day')::date AS d
        ),
        agg AS (
-         SELECT (p.created_at AT TIME ZONE $3)::date AS d, SUM(p.amount)::numeric AS total
+         SELECT (p.created_at AT TIME ZONE 'UTC' AT TIME ZONE $3)::date AS d, SUM(p.amount)::numeric AS total
          FROM payments p
          WHERE p.status::text = 'paid'
-           AND p.created_at >= ($1::date AT TIME ZONE $3)
-           AND p.created_at < (($2::date + INTERVAL '1 day') AT TIME ZONE $3)
-         GROUP BY (p.created_at AT TIME ZONE $3)::date
+           AND p.created_at >= (($1::date::timestamp AT TIME ZONE $3) AT TIME ZONE 'UTC')
+           AND p.created_at < ((($2::date + INTERVAL '1 day') AT TIME ZONE $3) AT TIME ZONE 'UTC')
+         GROUP BY (p.created_at AT TIME ZONE 'UTC' AT TIME ZONE $3)::date
        )
        SELECT to_char(s.d, 'YYYY-MM-DD') AS day,
               COALESCE(a.total, 0)::numeric AS total

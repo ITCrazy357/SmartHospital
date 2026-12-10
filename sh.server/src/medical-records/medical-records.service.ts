@@ -252,7 +252,7 @@ export class MedicalRecordsService {
          COUNT(DISTINCT patient_id)::int AS unique_patients
        FROM medical_records
        WHERE doctor_id = $1
-         AND created_at >= ($2::date AT TIME ZONE $4)
+         AND created_at >= ($2::date::timestamp AT TIME ZONE $4)
          AND created_at <  (($3::date + INTERVAL '1 day') AT TIME ZONE $4)`,
       [doctorId, from, to, TZ],
     )) as { total: number | string; unique_patients: number | string }[];
@@ -263,7 +263,7 @@ export class MedicalRecordsService {
          COUNT(*)::int AS count
        FROM medical_records
        WHERE doctor_id = $1
-         AND created_at >= ($2::date AT TIME ZONE $4)
+         AND created_at >= ($2::date::timestamp AT TIME ZONE $4)
          AND created_at <  (($3::date + INTERVAL '1 day') AT TIME ZONE $4)
        GROUP BY day
        ORDER BY day ASC`,
@@ -278,7 +278,7 @@ export class MedicalRecordsService {
        WHERE doctor_id = $1
          AND diagnosis IS NOT NULL
          AND btrim(diagnosis) <> ''
-         AND created_at >= ($2::date AT TIME ZONE $4)
+         AND created_at >= ($2::date::timestamp AT TIME ZONE $4)
          AND created_at <  (($3::date + INTERVAL '1 day') AT TIME ZONE $4)
        GROUP BY lower(btrim(diagnosis))
        ORDER BY count DESC, keyword ASC
