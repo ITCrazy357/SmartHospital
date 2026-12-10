@@ -19,6 +19,7 @@ import {
 import { resolveApiAssetUrl, type ApiAuthUser } from "../api/client";
 import { formatDoctorName } from "../utils/formatDoctorName";
 import { isAdminUser, isDoctorUser } from "../utils/dashboardRbac";
+import { ModalOverlay, ModalCloseButton } from "./ModalOverlay";
 
 interface HeaderProps {
   onNavigate: (view: string) => void;
@@ -40,6 +41,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [headerSearchInput, setHeaderSearchInput] = useState("");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileAccountOpen, setMobileAccountOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const userAvatarSrc = user ? resolveApiAssetUrl(user.avatarUrl) : undefined;
   const userDisplayName = user
     ? user.role === "doctor"
@@ -286,13 +288,111 @@ export const Header: React.FC<HeaderProps> = ({
                 )}
               </AnimatePresence>
 
-              <button className="md:hidden p-3 text-slate-600 min-h-[44px] min-w-[44px] flex items-center justify-center">
+              <button
+                type="button"
+                aria-label="Mở menu điều hướng"
+                aria-expanded={mobileMenuOpen}
+                onClick={() => setMobileMenuOpen(true)}
+                className="md:hidden p-3 text-slate-600 min-h-[44px] min-w-[44px] flex items-center justify-center"
+              >
                 <Menu className="w-6 h-6" />
               </button>
             </div>
           </div>
         </div>
       </header>
+
+      <ModalOverlay
+        open={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+        zClass="z-[80]"
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mobile-menu-title"
+          className="relative w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl"
+        >
+          <ModalCloseButton onClose={() => setMobileMenuOpen(false)} />
+          <h2 id="mobile-menu-title" className="mb-4 pr-8 font-bold">
+            Menu SmartHospital
+          </h2>
+          <nav aria-label="Menu di động" className="flex flex-col gap-2">
+            {(staffPortal
+              ? [
+                  {
+                    view: homeTarget,
+                    label: isDoctorUser(user)
+                      ? "Dashboard bác sĩ"
+                      : "Dashboard quản trị",
+                  },
+                ]
+              : [
+                  { view: "home", label: "Trang chủ" },
+                  { view: "search", label: "Tìm bác sĩ" },
+                  { view: "departments", label: "Khoa khám" },
+                  ...(user
+                    ? [{ view: "dashboard", label: "Lịch của tôi" }]
+                    : []),
+                ]
+            ).map((item) => (
+              <button
+                key={item.view}
+                className="rounded-xl px-3 py-3 text-left hover:bg-slate-50"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onNavigate(item.view);
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+            {user ? (
+              <>
+                <button
+                  className="rounded-xl px-3 py-3 text-left hover:bg-slate-50"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onNavigate("dashboard-clinic");
+                  }}
+                >
+                  Phòng khám
+                </button>
+                <button
+                  className="rounded-xl px-3 py-3 text-left text-red-700 hover:bg-red-50"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onLogout();
+                  }}
+                >
+                  Đăng xuất
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  className="rounded-xl px-3 py-3 text-left hover:bg-slate-50"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenAuth("login");
+                  }}
+                >
+                  Đăng nhập
+                </button>
+                <button
+                  className="rounded-xl px-3 py-3 text-left hover:bg-slate-50"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenAuth("register");
+                  }}
+                >
+                  Đăng ký
+                </button>
+              </>
+            )}
+          </nav>
+        </div>
+      </ModalOverlay>
 
       {/* Bottom navigation - Mobile only */}
       <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-50 safe-area-pb md:hidden">

@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api, type ApiAppointmentSlot } from "../../api/client";
 import {
+  availableRescheduleSlots,
+  createRequestSequence,
+} from "../../utils/patientDashboard";
+import { slotDateInVietnam } from "../../utils/appointmentSlots";
+import {
   clinicApi,
   type ClinicDetail,
   type ClinicDoctor,
@@ -43,6 +48,8 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [importingId, setImportingId] = useState<string | null>(null);
+  const importing = useRef(false);
   const canReceive = ["admin", "receptionist"].includes(role);
   const tabs: { id: Tab; label: string; allowed: boolean }[] = [
     {
@@ -64,7 +71,10 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
     },
   ];
   useEffect(() => {
-    if (!["queue", "online"].includes(tab)) return;
+    if (!["queue", "online"].includes(tab)) {
+      setBusy(false);
+      return;
+    }
     let cancelled = false;
     setBusy(true);
     setError(null);
@@ -105,7 +115,11 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
             }[role] ?? role}
           </p>
         </div>
-        <button className={secondaryClass} onClick={refreshAll}>
+        <button
+          className={secondaryClass}
+          disabled={busy || Boolean(importingId)}
+          onClick={refreshAll}
+        >
           Tải lại dữ liệu
         </button>
       </header>
@@ -118,6 +132,7 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
           .map((t) => (
             <button
               key={t.id}
+              disabled={Boolean(importingId)}
               className={`shrink-0 ${tab === t.id ? buttonClass : secondaryClass}`}
               onClick={() => {
                 setTab(t.id);
@@ -130,6 +145,11 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
           ))}
       </nav>
       <ErrorMessage message={error} />
+      {error && (
+        <button className={secondaryClass} disabled={busy} onClick={refreshAll}>
+          Thử tải lại danh sách ca
+        </button>
+      )}
       {["queue", "online"].includes(tab) && (
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Ngày khám (giờ Việt Nam)">
@@ -170,9 +190,19 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
       )}
       {tab === "queue" && (
         <div className="space-y-5">
-          {canReceive && <CreateVisit onSaved={refreshAll} />}
+          {canReceive && (
+            <CreateVisit
+              onSaved={(visit) => {
+                setDay(slotDateInVietnam(visit.scheduled_at));
+                setSelected(visit.id);
+                refreshAll();
+              }}
+            />
+          )}
           <section className="space-y-3" aria-busy={busy}>
-            {!visits.length ? (
+            {error ? null : busy ? (
+              <Empty>Đang tải ca khám…</Empty>
+            ) : !visits.length ? (
               <Empty>
                 {busy ? "Đang tải…" : "Không có ca khám trong ngày."}
               </Empty>
@@ -219,7 +249,9 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
             Tiếp nhận lịch đã xác nhận vào danh sách ca khám. Tiền cọc đã thanh
             toán được liên kết một lần; check-in thực hiện khi bệnh nhân đến.
           </p>
-          {!online.length ? (
+          {error ? null : busy ? (
+            <Empty>Đang tải lịch trực tuyến…</Empty>
+          ) : !online.length ? (
             <Empty>
               {busy
                 ? "Đang tải…"
@@ -240,9 +272,11 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
                 </div>
                 <button
                   className={buttonClass}
-                  disabled={busy || a.imported}
+                  disabled={busy || Boolean(importingId) || a.imported}
                   onClick={async () => {
-                    setBusy(true);
+                    if (importing.current) return;
+                    importing.current = true;
+                    setImportingId(a.id);
                     setError(null);
                     try {
                       const visit = await clinicApi.importAppointment(a.id);
@@ -255,20 +289,32 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
                           : "Không tiếp nhận được lịch",
                       );
                     } finally {
-                      setBusy(false);
+                      importing.current = false;
+                      setImportingId(null);
                     }
                   }}
                 >
-                  {a.imported ? "Đã tiếp nhận" : "Tiếp nhận lịch"}
+                  {a.imported
+                    ? "Đã tiếp nhận"
+                    : importingId === a.id
+                      ? "Đang tiếp nhận…"
+                      : "Tiếp nhận lịch"}
                 </button>
               </div>
             ))
           )}
         </section>
       )}
-      {tab === "patients" && <ClinicPatientRegistry role={role} />}
+      {tab === "patients" && (
+        <ClinicPatientRegistry key={refresh} role={role} />
+      )}
       {tab === "waitlist" && (
-        <ClinicWaitlistPanel role={role} onBookWaitlist={onBookWaitlist} />
+        <ClinicWaitlistPanel
+          key={refresh}
+          role={role}
+          userId={user.id}
+          onBookWaitlist={onBookWaitlist}
+        />
       )}
       {tab === "operations" && (
         <Operations
@@ -287,13 +333,14 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
           userId={user.id}
           onClose={() => setSelected(null)}
           onSaved={refreshAll}
+          externalRefresh={refresh}
         />
       )}
     </div>
   );
 }
 
-function CreateVisit({ onSaved }: { onSaved: () => void }) {
+function CreateVisit({ onSaved }: { onSaved: (visit: ClinicVisit) => void }) {
   const [patients, setPatients] = useState<ClinicPatient[]>([]);
   const [doctors, setDoctors] = useState<ClinicDoctor[]>([]);
   const [slots, setSlots] = useState<ApiAppointmentSlot[]>([]);
@@ -302,12 +349,25 @@ function CreateVisit({ onSaved }: { onSaved: () => void }) {
   const [doctor, setDoctor] = useState("");
   const [source, setSource] = useState("walk_in");
   const [slot, setSlot] = useState("");
-  const [fee, setFee] = useState("50000");
+  const [fee, setFee] = useState("");
   const [symptoms, setSymptoms] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [slotsReload, setSlotsReload] = useState(0);
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [slotError, setSlotError] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+  const pending = useRef(false);
+  const searches = useRef(createRequestSequence());
+  useEffect(() => () => searches.current.invalidate(), []);
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setLoaded(false);
+    setError(null);
     Promise.all([
       clinicApi.patients(),
       clinicApi.doctors(),
@@ -318,6 +378,7 @@ function CreateVisit({ onSaved }: { onSaved: () => void }) {
           setPatients(p);
           setDoctors(d);
           setFee(String(policy.consultationFee));
+          setLoaded(true);
         }
       })
       .catch((e) => {
@@ -325,34 +386,43 @@ function CreateVisit({ onSaved }: { onSaved: () => void }) {
           setError(
             e instanceof Error ? e.message : "Không tải được dữ liệu đăng ký",
           );
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reload]);
   useEffect(() => {
     setSlot("");
+    setSlots([]);
+    setSlotError(null);
+    setSlotsLoading(false);
     if (!doctor || source !== "phone") {
       setSlots([]);
       return;
     }
     let cancelled = false;
+    setSlotsLoading(true);
     api
       .getDoctorSlots(doctor, dayVN())
       .then((s) => {
-        if (!cancelled)
-          setSlots(
-            s.filter((row) => new Date(row.slotTime).getTime() > Date.now()),
-          );
+        if (!cancelled) setSlots(availableRescheduleSlots(s, doctor));
       })
       .catch((e) => {
         if (!cancelled)
-          setError(e instanceof Error ? e.message : "Không tải được khung giờ");
+          setSlotError(
+            e instanceof Error ? e.message : "Không tải được khung giờ",
+          );
+      })
+      .finally(() => {
+        if (!cancelled) setSlotsLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [doctor, source]);
+  }, [doctor, source, slotsReload]);
   return (
     <details className="rounded-2xl border border-slate-200 bg-white p-4">
       <summary className="cursor-pointer font-bold">
@@ -362,10 +432,44 @@ function CreateVisit({ onSaved }: { onSaved: () => void }) {
         className="mt-4 space-y-3"
         onSubmit={async (e) => {
           e.preventDefault();
+          if (
+            pending.current ||
+            !loaded ||
+            loading ||
+            searching ||
+            slotsLoading
+          )
+            return;
+          if (
+            !/^\d+$/.test(fee) ||
+            !Number.isSafeInteger(Number(fee)) ||
+            Number(fee) < 0 ||
+            Number(fee) > 1_000_000_000
+          ) {
+            setError("Phí khám phải là số nguyên VND từ 0 đến 1.000.000.000.");
+            return;
+          }
+          if (
+            !patients.some((p) => p.id === patient) ||
+            !doctors.some((d) => d.id === doctor)
+          ) {
+            setError("Chọn bệnh nhân và bác sĩ trong danh sách hiện tại.");
+            return;
+          }
+          if (
+            source === "phone" &&
+            !availableRescheduleSlots(slots, doctor).some((s) => s.id === slot)
+          ) {
+            setSlotError(
+              "Ca đã qua hoặc không còn khả dụng. Vui lòng tải lại.",
+            );
+            return;
+          }
+          pending.current = true;
           setBusy(true);
           setError(null);
           try {
-            await clinicApi.createVisit({
+            const visit = await clinicApi.createVisit({
               patientId: patient,
               doctorId: doctor,
               source,
@@ -380,131 +484,179 @@ function CreateVisit({ onSaved }: { onSaved: () => void }) {
             setSymptoms("");
             setPatient("");
             setSlot("");
-            onSaved();
+            setSlotsReload((r) => r + 1);
+            onSaved(visit);
           } catch (e) {
             setError(e instanceof Error ? e.message : "Không đăng ký được ca");
           } finally {
+            pending.current = false;
             setBusy(false);
           }
         }}
       >
         <ErrorMessage message={error} />
-        <div className="flex gap-2">
-          <input
-            aria-label="Tìm bệnh nhân đăng ký khám"
-            className={inputClass}
-            placeholder="Tìm mã bệnh nhân, họ tên hoặc SĐT"
-            value={patientQuery}
-            onChange={(e) => setPatientQuery(e.target.value)}
-          />
+        {loading && <p role="status">Đang tải dữ liệu đăng ký…</p>}
+        {!loaded && !loading && (
           <button
             type="button"
             className={secondaryClass}
-            disabled={busy}
-            onClick={async () => {
-              try {
-                setPatients(await clinicApi.patients(patientQuery));
-              } catch (e) {
-                setError(
-                  e instanceof Error ? e.message : "Không tìm được bệnh nhân",
-                );
-              }
-            }}
+            onClick={() => setReload((r) => r + 1)}
           >
-            Tìm
+            Tải lại dữ liệu đăng ký
           </button>
-        </div>
-        <div className="grid gap-3 md:grid-cols-3">
-          <Field label="Bệnh nhân">
-            <select
-              required
-              className={inputClass}
-              value={patient}
-              onChange={(e) => setPatient(e.target.value)}
-            >
-              <option value="">Chọn bệnh nhân</option>
-              {patients.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.full_name} · {p.patient_code}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Bác sĩ">
-            <select
-              required
-              className={inputClass}
-              value={doctor}
-              onChange={(e) => setDoctor(e.target.value)}
-            >
-              <option value="">Chọn bác sĩ</option>
-              {doctors.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.full_name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Hình thức đăng ký">
-            <select
-              className={inputClass}
-              value={source}
-              onChange={(e) => setSource(e.target.value)}
-            >
-              <option value="walk_in">Đến tại quầy (thời điểm hiện tại)</option>
-              <option value="phone">Qua điện thoại (giữ khung giờ)</option>
-            </select>
-          </Field>
-        </div>
-        {source === "phone" && (
-          <Field label="Khung giờ bác sĩ còn trống">
-            <select
-              required
-              className={inputClass}
-              value={slot}
-              onChange={(e) => setSlot(e.target.value)}
-            >
-              <option value="">Chọn khung giờ</option>
-              {slots.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {dateVN(s.slotTime)}
-                </option>
-              ))}
-            </select>
-          </Field>
         )}
-        <Field label="Phí khám đã thông báo cho bệnh nhân (VND)">
-          <input
-            required
-            min="0"
-            max="1000000000"
-            step="1"
-            type="number"
-            className={inputClass}
-            value={fee}
-            onChange={(e) => setFee(e.target.value)}
-          />
-        </Field>
-        <Field label="Lý do đến khám">
-          <textarea
-            maxLength={4000}
-            className={inputClass}
-            value={symptoms}
-            onChange={(e) => setSymptoms(e.target.value)}
-          />
-        </Field>
-        <p className="text-xs text-slate-500">
-          Nếu chưa có mã bệnh nhân, tạo ở tab Bệnh nhân trước. Đăng ký chưa đồng
-          nghĩa đã đến khám hoặc đã thu tiền.
-        </p>
-        <button
-          className={buttonClass}
-          disabled={
-            busy || !patient || !doctor || (source === "phone" && !slot)
-          }
-        >
-          {busy ? "Đang đăng ký…" : "Đăng ký ca khám"}
-        </button>
+        <fieldset disabled={busy || loading || !loaded} className="space-y-3">
+          <div className="flex gap-2">
+            <input
+              aria-label="Tìm bệnh nhân đăng ký khám"
+              className={inputClass}
+              placeholder="Tìm mã bệnh nhân, họ tên hoặc SĐT"
+              value={patientQuery}
+              onChange={(e) => setPatientQuery(e.target.value)}
+            />
+            <button
+              type="button"
+              className={secondaryClass}
+              disabled={busy || searching}
+              onClick={async () => {
+                if (pending.current) return;
+                const request = searches.current.begin();
+                setSearching(true);
+                setPatient("");
+                try {
+                  const rows = await clinicApi.patients(patientQuery);
+                  if (searches.current.isCurrent(request)) setPatients(rows);
+                } catch (e) {
+                  if (searches.current.isCurrent(request))
+                    setError(
+                      e instanceof Error
+                        ? e.message
+                        : "Không tìm được bệnh nhân",
+                    );
+                } finally {
+                  if (searches.current.isCurrent(request)) setSearching(false);
+                }
+              }}
+            >
+              {searching ? "Đang tìm…" : "Tìm"}
+            </button>
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            <Field label="Bệnh nhân">
+              <select
+                required
+                className={inputClass}
+                value={patient}
+                disabled={searching}
+                onChange={(e) => setPatient(e.target.value)}
+              >
+                <option value="">Chọn bệnh nhân</option>
+                {patients.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.full_name} · {p.patient_code}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Bác sĩ">
+              <select
+                required
+                className={inputClass}
+                value={doctor}
+                onChange={(e) => setDoctor(e.target.value)}
+              >
+                <option value="">Chọn bác sĩ</option>
+                {doctors.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.full_name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Hình thức đăng ký">
+              <select
+                className={inputClass}
+                value={source}
+                onChange={(e) => setSource(e.target.value)}
+              >
+                <option value="walk_in">
+                  Đến tại quầy (thời điểm hiện tại)
+                </option>
+                <option value="phone">Qua điện thoại (giữ khung giờ)</option>
+              </select>
+            </Field>
+          </div>
+          {source === "phone" && (
+            <div className="space-y-2">
+              <ErrorMessage message={slotError} />
+              {slotsLoading && <p role="status">Đang tải khung giờ…</p>}
+              {doctor && !slotsLoading && !slots.length && !slotError && (
+                <p>Chưa có ca trống trong khoảng hiện tại.</p>
+              )}
+              <button
+                type="button"
+                className={secondaryClass}
+                disabled={!doctor || slotsLoading}
+                onClick={() => setSlotsReload((r) => r + 1)}
+              >
+                Tải lại khung giờ
+              </button>
+              <Field label="Khung giờ bác sĩ còn trống">
+                <select
+                  required
+                  className={inputClass}
+                  value={slot}
+                  disabled={slotsLoading || Boolean(slotError)}
+                  onChange={(e) => setSlot(e.target.value)}
+                >
+                  <option value="">Chọn khung giờ</option>
+                  {slots.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {dateVN(s.slotTime)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+          )}
+          <Field label="Phí khám đã thông báo cho bệnh nhân (VND)">
+            <input
+              required
+              min="0"
+              max="1000000000"
+              step="1"
+              type="number"
+              className={inputClass}
+              value={fee}
+              onChange={(e) => setFee(e.target.value)}
+            />
+          </Field>
+          <Field label="Lý do đến khám">
+            <textarea
+              maxLength={4000}
+              className={inputClass}
+              value={symptoms}
+              onChange={(e) => setSymptoms(e.target.value)}
+            />
+          </Field>
+          <p className="text-xs text-slate-500">
+            Nếu chưa có mã bệnh nhân, tạo ở tab Bệnh nhân trước. Đăng ký chưa
+            đồng nghĩa đã đến khám hoặc đã thu tiền.
+          </p>
+          <button
+            className={buttonClass}
+            disabled={
+              busy ||
+              searching ||
+              !patient ||
+              !doctor ||
+              (source === "phone" &&
+                (!slot || slotsLoading || Boolean(slotError)))
+            }
+          >
+            {busy ? "Đang đăng ký…" : "Đăng ký ca khám"}
+          </button>
+        </fieldset>
       </form>
     </details>
   );
@@ -516,17 +668,23 @@ function VisitDetail({
   userId,
   onClose,
   onSaved,
+  externalRefresh,
 }: {
   id: string;
   role: string;
   userId: string;
   onClose: () => void;
   onSaved: () => void;
+  externalRefresh: number;
 }) {
   const [detail, setDetail] = useState<ClinicDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [encounterBusy, setEncounterBusy] = useState(false);
+  const [financeBusy, setFinanceBusy] = useState(false);
+  const pending = useRef(false);
+  const locked = busy || encounterBusy || financeBusy;
   const [onlineCancelReason, setOnlineCancelReason] = useState("");
   const [onlineCancelConfirmed, setOnlineCancelConfirmed] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
@@ -549,7 +707,7 @@ function VisitDetail({
     return () => {
       cancelled = true;
     };
-  }, [id, refresh]);
+  }, [id, refresh, externalRefresh]);
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -562,7 +720,7 @@ function VisitDetail({
   }, []);
   useEffect(() => {
     const close = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onClose();
+      if (e.key === "Escape" && !locked) onClose();
       if (e.key !== "Tab") return;
       const items = Array.from(
         panelRef.current?.querySelectorAll<HTMLElement>(
@@ -587,18 +745,19 @@ function VisitDetail({
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [busy, onClose]);
+  }, [locked, onClose]);
   const saved = () => {
     setRefresh((v) => v + 1);
     onSaved();
   };
   const transition = async (status: string) => {
-    if (!detail) return;
+    if (!detail || pending.current || locked) return;
     const reason =
       status === "cancelled" ? window.prompt("Lý do hủy ca khám") : null;
     if (status === "cancelled" && !reason?.trim()) return;
     if (!window.confirm(`Chuyển ca sang trạng thái “${labelStatus(status)}”?`))
       return;
+    pending.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -611,6 +770,7 @@ function VisitDetail({
     } catch (e) {
       setError(e instanceof Error ? e.message : "Không đổi được trạng thái");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   };
@@ -632,15 +792,28 @@ function VisitDetail({
               ? `${detail.patient.full_name} · ${detail.patient.patient_code}`
               : "Ca khám"}
           </h2>
-          <button className={secondaryClass} disabled={busy} onClick={onClose}>
+          <button
+            className={secondaryClass}
+            disabled={locked}
+            onClick={onClose}
+          >
             Đóng
           </button>
         </header>
         <ErrorMessage message={error} />
+        {error && (
+          <button className={secondaryClass} disabled={locked} onClick={saved}>
+            Tải lại ca khám
+          </button>
+        )}
+        {busy && <p role="status">Đang tải lại thông tin ca khám…</p>}
         {!detail ? (
           <Empty>{busy ? "Đang tải…" : "Không có dữ liệu."}</Empty>
         ) : (
-          <>
+          <fieldset
+            disabled={locked || Boolean(error)}
+            className="space-y-5 min-w-0"
+          >
             <p className="text-sm text-slate-600">
               {dateVN(detail.visit.scheduled_at)} ·{" "}
               {labelStatus(detail.visit.status)} · Số tiếp đón{" "}
@@ -731,6 +904,8 @@ function VisitDetail({
                       !onlineCancelReason.trim()
                     }
                     onClick={async () => {
+                      if (pending.current || locked) return;
+                      pending.current = true;
                       setBusy(true);
                       setError(null);
                       try {
@@ -747,6 +922,7 @@ function VisitDetail({
                             : "Không hủy được lịch",
                         );
                       } finally {
+                        pending.current = false;
                         setBusy(false);
                       }
                     }}
@@ -761,6 +937,8 @@ function VisitDetail({
                 detail={detail}
                 role={role}
                 onSaved={saved}
+                onReload={saved}
+                onBusyChange={setEncounterBusy}
               />
             )}
             {["admin", "cashier", "user"].includes(role) && (
@@ -770,6 +948,8 @@ function VisitDetail({
                 userId={userId}
                 role={role}
                 onSaved={saved}
+                onReload={saved}
+                onBusyChange={setFinanceBusy}
               />
             )}
             {role === "receptionist" && (
@@ -778,7 +958,7 @@ function VisitDetail({
                 bác sĩ/thu ngân.
               </p>
             )}
-          </>
+          </fieldset>
         )}
       </section>
     </div>
@@ -801,8 +981,11 @@ function Operations({
   const [busy, setBusy] = useState(false);
   const [tasks, setTasks] = useState<ClinicTask[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const pending = useRef(false);
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     Promise.all([clinicApi.operations(), clinicApi.tasks()])
       .then(([d, t]) => {
         if (!cancelled) {
@@ -815,6 +998,9 @@ function Operations({
           setError(
             e instanceof Error ? e.message : "Không tải được theo dõi vận hành",
           );
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
@@ -834,6 +1020,8 @@ function Operations({
         className={`${secondaryClass} mt-2`}
         disabled={busy}
         onClick={async () => {
+          if (pending.current) return;
+          pending.current = true;
           setBusy(true);
           setError(null);
           try {
@@ -842,6 +1030,7 @@ function Operations({
           } catch (e) {
             setError(e instanceof Error ? e.message : "Không nhận được việc");
           } finally {
+            pending.current = false;
             setBusy(false);
           }
         }}
@@ -853,8 +1042,17 @@ function Operations({
   return (
     <div className="space-y-5">
       <ErrorMessage message={error} />
+      {error && (
+        <button className={secondaryClass} disabled={busy} onClick={onRefresh}>
+          Tải lại theo dõi vận hành
+        </button>
+      )}
       {!data ? (
-        <Empty>Đang tải…</Empty>
+        <Empty>
+          {loading
+            ? "Đang tải theo dõi vận hành…"
+            : "Chưa tải được dữ liệu. Vui lòng thử lại."}
+        </Empty>
       ) : (
         <>
           {role !== "cashier" && (
@@ -875,6 +1073,8 @@ function Operations({
                       className={buttonClass}
                       disabled={busy}
                       onClick={async () => {
+                        if (pending.current) return;
+                        pending.current = true;
                         setBusy(true);
                         try {
                           const row = await clinicApi.importAppointment(a.id);
@@ -887,6 +1087,7 @@ function Operations({
                               : "Không tiếp nhận được",
                           );
                         } finally {
+                          pending.current = false;
                           setBusy(false);
                         }
                       }}
@@ -964,12 +1165,14 @@ function Operations({
                           !(notes[p.id] ?? "").trim()
                         }
                         onClick={async () => {
+                          if (pending.current) return;
                           if (
                             !window.confirm(
                               "Tiếp nhận đúng giao dịch cọc đã kiểm tra để xử lý hoàn/chuyển thủ công?",
                             )
                           )
                             return;
+                          pending.current = true;
                           setBusy(true);
                           setError(null);
                           try {
@@ -986,6 +1189,7 @@ function Operations({
                                 : "Không tiếp nhận được giao dịch",
                             );
                           } finally {
+                            pending.current = false;
                             setBusy(false);
                           }
                         }}
@@ -1110,6 +1314,8 @@ function Operations({
                             }
                             disabled={busy || !(notes[t.id] ?? "").trim()}
                             onClick={async () => {
+                              if (pending.current) return;
+                              pending.current = true;
                               setBusy(true);
                               setError(null);
                               try {
@@ -1126,6 +1332,7 @@ function Operations({
                                     : "Không cập nhật được việc",
                                 );
                               } finally {
+                                pending.current = false;
                                 setBusy(false);
                               }
                             }}

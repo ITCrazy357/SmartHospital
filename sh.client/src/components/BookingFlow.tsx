@@ -21,7 +21,9 @@ import {
   getAvailableDates,
   groupSlotsByDate,
   isSlotTimeInFuture,
+  slotDateInVietnam,
 } from "../utils/appointmentSlots";
+import { chooseInitialBookingSlot } from "../utils/bookingSelection";
 import { useBookingPolicy } from "../contexts/BookingPolicyContext";
 
 const STEP_LABELS = [
@@ -33,6 +35,7 @@ const STEP_LABELS = [
 
 interface BookingFlowProps {
   doctor: Doctor;
+  initialSlotId?: string | null;
   onComplete: () => void;
   onPaymentSuccess: () => void;
   onCancel: () => void;
@@ -41,11 +44,11 @@ interface BookingFlowProps {
 /** Phân slot theo ca: sáng < 12:00, chiều >= 12:00 */
 function groupSlotsBySession(slots: ApiAppointmentSlot[]) {
   const morning = slots.filter((s) => {
-    const h = new Date(s.slotTime).getHours();
+    const h = (new Date(s.slotTime).getUTCHours() + 7) % 24;
     return h < 12;
   });
   const afternoon = slots.filter((s) => {
-    const h = new Date(s.slotTime).getHours();
+    const h = (new Date(s.slotTime).getUTCHours() + 7) % 24;
     return h >= 12;
   });
   return { morning, afternoon };
@@ -53,6 +56,7 @@ function groupSlotsBySession(slots: ApiAppointmentSlot[]) {
 
 export const BookingFlow: React.FC<BookingFlowProps> = ({
   doctor,
+  initialSlotId,
   onComplete,
   onPaymentSuccess,
   onCancel,
@@ -71,6 +75,9 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   >(null);
   const [slots, setSlots] = useState<ApiAppointmentSlot[]>([]);
   const [loadingSlots, setLoadingSlots] = useState(false);
+  const [slotsError, setSlotsError] = useState<string | null>(null);
+  const [slotsRefresh, setSlotsRefresh] = useState(0);
+  const [offerUnavailable, setOfferUnavailable] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [bookingLoading, setBookingLoading] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);
@@ -84,22 +91,27 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   useEffect(() => {
     let cancelled = false;
     setLoadingSlots(true);
+    setSlotsError(null);
     setSelectedDate(null);
     setSelectedSlot(null);
-    const from = new Date().toISOString().slice(0, 10);
+    const from = slotDateInVietnam(new Date().toISOString());
     api
       .getDoctorSlots(doctor.id, from)
       .then((list) => {
         if (cancelled) return;
-        setSlots(list);
-        if (list.length === 0) return;
-        const firstFuture = list.find((s) => isSlotTimeInFuture(s.slotTime));
+        const available = list.filter(s => s.doctorId === doctor.id && s.status === 'available');
+        setSlots(available);
+        const offered = chooseInitialBookingSlot(available, doctor.id, initialSlotId);
+        setOfferUnavailable(offered.unavailable);
+        if (offered.slot) { setSelectedDate(slotDateInVietnam(offered.slot.slotTime)); setSelectedSlot(offered.slot); setStep(3); return; }
+        if (available.length === 0) return;
+        const firstFuture = available.find((s) => isSlotTimeInFuture(s.slotTime));
         if (firstFuture) {
-          setSelectedDate(firstFuture.slotTime.slice(0, 10));
+          setSelectedDate(slotDateInVietnam(firstFuture.slotTime));
         }
       })
-      .catch(() => {
-        if (!cancelled) setSlots([]);
+      .catch((e) => {
+        if (!cancelled) { setSlots([]); setSlotsError(e instanceof Error ? e.message : 'Không tải được ca khám.'); }
       })
       .finally(() => {
         if (!cancelled) setLoadingSlots(false);
@@ -107,7 +119,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [doctor.id]);
+  }, [doctor.id, initialSlotId, slotsRefresh]);
 
   const slotsByDate = useMemo(() => groupSlotsByDate(slots), [slots]);
 
@@ -314,6 +326,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   return (
     <div className="max-w-3xl mx-auto px-4 py-8 sm:py-12">
       {renderStepper()}
+      {slotsError && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-red-700">{slotsError} <button type="button" className="underline" onClick={() => setSlotsRefresh(r => r + 1)}>Tải lại ca khám</button></p>}
+      {offerUnavailable && <p role="status" className="mb-4 rounded-xl bg-amber-50 p-3">Khung giờ được đề nghị không còn trống. Vui lòng chọn khung giờ khác; chưa có lịch nào được giữ hay khoản tiền nào được thu.</p>}
 
       {/* Step 1: Chọn ngày */}
       {step === 1 && (
@@ -758,7 +772,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
             )}
             <button
               onClick={async () => {
-                if (!selectedSlot) return;
+                if (!selectedSlot || bookingLoading || !isSlotTimeInFuture(selectedSlot.slotTime)) return;
                 setBookingError(null);
                 setBookingLoading(true);
                 try {

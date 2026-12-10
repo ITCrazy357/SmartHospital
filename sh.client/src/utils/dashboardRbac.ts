@@ -25,6 +25,7 @@ export function isDashboardView(view: string): boolean {
     view === "dashboard" ||
     view === "dashboard-doctor" ||
     view === "dashboard-admin" ||
+    view === "dashboard-ai" ||
     view === "dashboard-clinic"
   );
 }
@@ -41,7 +42,7 @@ export function userMayAccessDashboardView(
   user: ApiAuthUser | null,
   view: string,
 ): boolean {
-  if (view === "dashboard-clinic") return Boolean(user);
+  if (view === "dashboard-clinic" || view === "dashboard-ai") return Boolean(user);
   const need = requiredRoleForDashboardView(view);
   if (need === null) return true;
   if (!user) return false;
@@ -78,7 +79,7 @@ export function sanitizeViewForUser(
 
   const role = normalizedUserRole(user.role);
 
-  if (view === "dashboard-clinic") return view;
+  if (view === "dashboard-clinic" || view === "dashboard-ai") return view;
   if (role === "receptionist" || role === "cashier") return "dashboard-clinic";
 
   if (role === "doctor") {

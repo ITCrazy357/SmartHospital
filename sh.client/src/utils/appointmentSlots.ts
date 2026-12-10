@@ -9,7 +9,12 @@ export function formatSlotDateLabel(isoDate: string) {
 }
 
 export function formatSlotTime(iso: string) {
-  return new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  return new Date(iso).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' });
+}
+
+export function slotDateInVietnam(iso: string): string {
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) ? new Date(date.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10) : '';
 }
 
 export function isSlotTimeInFuture(slotTimeIso: string): boolean {
@@ -21,7 +26,8 @@ export function isSlotTimeInFuture(slotTimeIso: string): boolean {
 export function groupSlotsByDate(slots: ApiAppointmentSlot[]): Record<string, ApiAppointmentSlot[]> {
   const map: Record<string, ApiAppointmentSlot[]> = {};
   for (const s of slots) {
-    const key = s.slotTime.slice(0, 10);
+    const key = slotDateInVietnam(s.slotTime);
+    if (!key) continue;
     if (!map[key]) map[key] = [];
     map[key].push(s);
   }

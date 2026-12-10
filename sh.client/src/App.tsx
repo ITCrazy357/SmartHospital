@@ -41,6 +41,7 @@ import { ScheduleManager } from "./components/ScheduleManager";
 import { AiConsentPanel } from "./components/AiConsentPanel";
 import { DepartmentsList } from "./components/DepartmentsList";
 import { AuthModal } from "./components/AuthModal";
+import { AccountSettings } from "./components/AccountSettings";
 import { ResetPasswordView } from "./components/ResetPasswordView";
 import { Doctor } from "./types";
 import {
@@ -79,6 +80,7 @@ const VALID_VIEWS = [
   "dashboard-doctor",
   "dashboard-admin",
   "dashboard-clinic",
+  "dashboard-ai",
   "reset-password",
 ];
 
@@ -88,6 +90,7 @@ const PROTECTED_VIEWS = new Set([
   "dashboard-doctor",
   "dashboard-admin",
   "dashboard-clinic",
+  "dashboard-ai",
   "profile",
   "booking",
   "booking-success",
@@ -104,12 +107,14 @@ const App: React.FC = () => {
     return sanitizeViewForUser(base, getStoredUser());
   });
   const [selectedDoctor, setSelectedDoctor] = useState<Doctor | null>(null);
+  const [offeredSlotId, setOfferedSlotId] = useState<string | null>(null);
   const [user, setUser] = useState<ApiAuthUser | null>(() => getStoredUser());
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<
     "login" | "register" | "forgot"
   >("login");
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   /** Guest bấm «Đặt lịch» — sau khi đăng nhập (BN) sẽ vào luồng booking. */
   const [pendingBookAfterLogin, setPendingBookAfterLogin] = useState(false);
   /** Guest bấm xem bác sĩ — sau khi đăng nhập BN sẽ vào profile (selectedDoctor đã set). */
@@ -227,6 +232,7 @@ const App: React.FC = () => {
   );
 
   const handleBook = (doctor: Doctor) => {
+    setOfferedSlotId(null);
     if (user && !isPatientUser(user)) {
       toast.info("Tài khoản bác sĩ không thể đặt lịch khám tại đây.");
       handleNavigate(defaultDashboardViewForUser(user));
@@ -263,6 +269,7 @@ const App: React.FC = () => {
   };
 
   const handleAuthSuccess = (token: string, u: ApiAuthUser) => {
+    setAccountSettingsOpen(false);
     setStoredAuth(token, u);
     setUser(u);
     if (pendingBookAfterLogin) {
@@ -286,11 +293,13 @@ const App: React.FC = () => {
 
   const handleProfileUpdated = useCallback((u: ApiAuthUser) => {
     const t = getStoredToken();
-    if (t) setStoredAuth(t, u);
+    if (!t || getStoredUser()?.id !== u.id) return;
+    setStoredAuth(t, u);
     setUser(u);
   }, []);
 
   const executeLogout = async () => {
+    setAccountSettingsOpen(false);
     setLogoutConfirmOpen(false);
     try {
       await api.logout();
@@ -351,6 +360,7 @@ const App: React.FC = () => {
    */
   useEffect(() => {
     const onAuthCleared = (event: Event) => {
+      setAccountSettingsOpen(false);
       setUser(null);
       setSelectedDoctor(null);
       if ((event as CustomEvent).detail?.reason !== "password_changed")
@@ -398,12 +408,14 @@ const App: React.FC = () => {
       case "booking":
         return selectedDoctor ? (
           <BookingFlow
+            key={`${selectedDoctor.id}-${offeredSlotId ?? "normal"}`}
             doctor={selectedDoctor}
+            initialSlotId={offeredSlotId}
             onComplete={() => handleNavigate("dashboard")}
             onPaymentSuccess={() => {
               handleNavigate("booking-success");
             }}
-            onCancel={() => setView("search")}
+            onCancel={() => handleNavigate("search")}
           />
         ) : (
           <LandingPage
@@ -422,10 +434,13 @@ const App: React.FC = () => {
         return user ? (
           <ClinicWorkspace
             user={user}
-            onBookWaitlist={async (doctorId) => {
+            onBookWaitlist={async (doctorId, slotId) => {
+              const token = getStoredToken();
               try {
                 const doctor = await api.getDoctor(doctorId);
+                if (!token || getStoredToken() !== token) return;
                 handleBook(mapDoctor(doctor));
+                setOfferedSlotId(slotId);
               } catch (e) {
                 toast.error(
                   e instanceof Error ? e.message : "Không mở được lịch bác sĩ",
@@ -444,7 +459,12 @@ const App: React.FC = () => {
           />
         );
       case "dashboard-doctor":
-        return <DashboardDoctor key={user?.id ?? "guest"} />;
+        return (
+          <DashboardDoctor
+            key={user?.id ?? "guest"}
+            onOpenClinic={() => handleNavigate("dashboard-clinic")}
+          />
+        );
       case "dashboard-admin":
         return (
           <>
@@ -452,6 +472,17 @@ const App: React.FC = () => {
             <DashboardAdmin key={user?.id ?? "guest"} />
           </>
         );
+      case "dashboard-ai":
+        return user ? (
+          <div className="mx-auto w-full max-w-4xl px-4 py-6">
+            <h1 className="text-2xl font-bold">Quyền sử dụng AI và dữ liệu</h1>
+            <p className="mt-2 text-sm text-slate-600">
+              Xem phạm vi xử lý dữ liệu, cấp hoặc thu hồi đồng ý của bạn. Bạn
+              vẫn dùng được các chức năng khám khi AI tắt hoặc khi không đồng ý.
+            </p>
+            <AiConsentPanel key={user.id} admin={user.role === "admin"} />
+          </div>
+        ) : null;
       case "reset-password":
         return (
           <ResetPasswordView
@@ -490,23 +521,34 @@ const App: React.FC = () => {
           aria-label="Nghiệp vụ phòng khám"
         >
           <button
-            className="rounded-lg border px-3 py-2"
+            className={`rounded-lg border px-3 py-2 ${view === defaultDashboardViewForUser(user) ? "bg-primary text-white" : ""}`}
+            aria-current={
+              view === defaultDashboardViewForUser(user) ? "page" : undefined
+            }
             onClick={() => handleNavigate(defaultDashboardViewForUser(user))}
           >
             Khu vực của tôi
           </button>
           <button
-            className="rounded-lg border px-3 py-2"
+            className={`rounded-lg border px-3 py-2 ${view === "dashboard-clinic" ? "bg-primary text-white" : ""}`}
+            aria-current={view === "dashboard-clinic" ? "page" : undefined}
             onClick={() => handleNavigate("dashboard-clinic")}
           >
             Phòng khám · Tiếp đón · Hồ sơ · Thu ngân
           </button>
-          <details className="w-full">
-            <summary className="cursor-pointer">
-              Quyền sử dụng AI và dữ liệu
-            </summary>
-            <AiConsentPanel admin={user.role === "admin"} />
-          </details>
+          <button
+            className="rounded-lg border px-3 py-2"
+            onClick={() => setAccountSettingsOpen(true)}
+          >
+            Tài khoản của tôi
+          </button>
+          <button
+            className={`rounded-lg border px-3 py-2 ${view === "dashboard-ai" ? "bg-primary text-white" : ""}`}
+            aria-current={view === "dashboard-ai" ? "page" : undefined}
+            onClick={() => handleNavigate("dashboard-ai")}
+          >
+            Quyền sử dụng AI và dữ liệu
+          </button>
         </nav>
       )}
       <main className="flex-grow pb-20 md:pb-0">
@@ -532,6 +574,14 @@ const App: React.FC = () => {
         </AnimatePresence>
       </main>
       <Footer />
+      {user && accountSettingsOpen && (
+        <AccountSettings
+          key={user.id}
+          user={user}
+          onClose={() => setAccountSettingsOpen(false)}
+          onUpdated={handleProfileUpdated}
+        />
+      )}
       <AuthModal
         open={authModalOpen}
         onClose={() => {

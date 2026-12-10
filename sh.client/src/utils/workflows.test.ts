@@ -14,6 +14,12 @@ test('staff land in their workspace and cannot open another role dashboard',()=>
   assert.equal(sanitizeViewForUser('dashboard-clinic',user('doctor')),'dashboard-clinic');
   assert.equal(userMayAccessDashboardView(null,'dashboard-clinic'),false);
   assert.equal(sanitizeViewForUser('dashboard-clinic',null),'home');
+  for (const role of ['user','doctor','admin','receptionist','cashier'] as const) {
+    assert.equal(sanitizeViewForUser('dashboard-ai',user(role)),'dashboard-ai');
+    assert.equal(userMayAccessDashboardView(user(role),'dashboard-ai'),true);
+  }
+  assert.equal(sanitizeViewForUser('dashboard-ai',null),'home');
+  assert.equal(userMayAccessDashboardView(null,'dashboard-ai'),false);
 });
 test('calendar preserves appointment instant and escapes injected event lines',()=>{
   const calendar=appointmentCalendar('fixture','2026-11-02T10:00:00+07:00','Name\nEND:VEVENT\nBEGIN:VEVENT;Other',new Date('2026-11-01T00:00:00Z'));
