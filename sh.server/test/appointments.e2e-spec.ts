@@ -45,6 +45,29 @@ integration('appointment transactions against disposable PostgreSQL',()=>{
       VALUES($1,$2,$3,'2030-01-07 09:00+07','online',$4,50000,$2) RETURNING id`,[registered,doctor,id,status]))[0].id;
   };
 
+  it('lists admin bookings by Vietnam appointment date without duplicating multiple payments',async()=>{
+    const a=await book(p1,slot1);
+    await ds.query("UPDATE appointment_slots SET slot_time='2030-01-08 00:00' WHERE id=$1",[slot1]);
+    await attachVisit(a.appointment.id,'checked_in');
+    await ds.query("INSERT INTO payments(appointment_id,amount,status) VALUES($1,10000,'failed')",[a.appointment.id]);
+    const result=await service.listForAdmin({from:'2030-01-08',to:'2030-01-08',q:'Patient1'});
+    expect(result.total).toBe(1);
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({id:a.appointment.id,visitStatus:'checked_in',patient:{id:p1,fullName:'Patient1'}});
+    expect(result.items[0].slotTime).toBe('2030-01-07T17:00:00.000Z');
+    expect(result.items[0]).not.toHaveProperty('symptoms');
+    expect((await service.listForAdmin({from:'2030-01-07',to:'2030-01-07'})).total).toBe(0);
+    expect((await service.listForAdmin({from:'2030-01-08',to:'2030-01-08',q:'%'})).total).toBe(0);
+  });
+  it('retains missing-slot appointments and counts an empty later admin page',async()=>{
+    const a=await book(p1,slot1);
+    await ds.query("UPDATE appointments SET slot_id=NULL,created_at='2030-01-06 18:30' WHERE id=$1",[a.appointment.id]);
+    const first=await service.listForAdmin({from:'2030-01-07',to:'2030-01-07',status:'pending'});
+    expect(first.items[0]).toMatchObject({id:a.appointment.id,slotTime:null});
+    const empty=await service.listForAdmin({from:'2030-01-07',to:'2030-01-07',page:'2'});
+    expect(empty).toMatchObject({total:1,page:2,items:[]});
+  });
+
   it('serializes competing patients so exactly one reservation wins',async()=>{
     const results=await Promise.allSettled([book(p1,slot1),book(p2,slot1)]);
     expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);

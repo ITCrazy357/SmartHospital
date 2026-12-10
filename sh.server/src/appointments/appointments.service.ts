@@ -12,6 +12,7 @@ import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import { randomInt } from 'crypto';
+import { listAdminAppointments, type AdminAppointmentFilters } from './admin-appointment-list';
 import { AppointmentEntity } from '../models/appointment.model';
 import { PaymentEntity } from '../models/payment.model';
 import { AppointmentSlotEntity } from '../models/appointment-slot.model';
@@ -97,6 +98,10 @@ export class AppointmentsService {
     private readonly config: ConfigService,
     @Optional() private readonly redis?: RedisService,
   ) {}
+
+  listForAdmin(filters: AdminAppointmentFilters) {
+    return listAdminAppointments(this.dataSource, filters);
+  }
 
   private async ensureDoctor(
     em: EntityManager,

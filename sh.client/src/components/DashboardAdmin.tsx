@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Building2,
   Stethoscope,
@@ -46,9 +46,16 @@ import { AdsManager } from "./admin/AdsManager";
 import { AiUsageDailyChart } from "./admin/AiUsageDailyChart";
 import { ListPagination } from "./ListPagination";
 import { usePagination, PAGE_SIZE } from "../utils/usePagination";
+import { useAdminResource } from "./admin/useAdminResource";
+import { AdminLoadError } from "./admin/AdminLoadError";
+import { ManagedUserEditor } from "./admin/ManagedUserEditor";
+import { adminPresetRange, parseDepositAmount, reportRangeError } from "./admin/admin-workflows";
+import { BOOKING_POLICY_UPDATED_EVENT } from "../contexts/BookingPolicyContext";
+import { AdminAppointments } from "./admin/AdminAppointments";
 
 type Tab =
   | "departments"
+  | "appointments"
   | "leave"
   | "users"
   | "payments"
@@ -65,20 +72,12 @@ type UserRoleFilter =
   | "cashier";
 type AdminReportPreset = "7d" | "30d" | "90d" | "custom";
 
-function isoDateOnlyLocal(d: Date): string {
-  const tz = new Date(d.getTime() - d.getTimezoneOffset() * 60_000);
-  return tz.toISOString().slice(0, 10);
-}
-
 function adminStatsPresetRange(preset: Exclude<AdminReportPreset, "custom">): {
   from: string;
   to: string;
 } {
-  const today = isoDateOnlyLocal(new Date());
   const days = preset === "7d" ? 7 : preset === "30d" ? 30 : 90;
-  const fromD = new Date();
-  fromD.setDate(fromD.getDate() - (days - 1));
-  return { from: isoDateOnlyLocal(fromD), to: today };
+  return adminPresetRange(days);
 }
 
 const ADMIN_STATS_PRESETS: {
@@ -152,9 +151,6 @@ function canonicalDepartmentName(name: string): string {
 export const DashboardAdmin: React.FC = () => {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("departments");
-  const [departments, setDepartments] = useState<ApiDepartment[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
   // Khoa: form thêm/sửa
   const [deptFormOpen, setDeptFormOpen] = useState(false);
@@ -185,14 +181,12 @@ export const DashboardAdmin: React.FC = () => {
   > | null>(null);
   const [doctorAvatarFile, setDoctorAvatarFile] = useState<File | null>(null);
 
-  const [leaveList, setLeaveList] = useState<ApiDoctorLeaveRequest[]>([]);
-  const [leaveLoading, setLeaveLoading] = useState(false);
   const [leaveStatusFilter, setLeaveStatusFilter] = useState<"pending" | "all">(
     "pending",
   );
 
-  const [users, setUsers] = useState<ApiAuthUser[]>([]);
-  const [usersLoading, setUsersLoading] = useState(false);
+  const [userSearch, setUserSearch] = useState("");
+  const [managedUser, setManagedUser] = useState<ApiAuthUser | null>(null);
   const [userRoleFilter, setUserRoleFilter] = useState<UserRoleFilter>("all");
 
   const [editDoctorOpen, setEditDoctorOpen] = useState(false);
@@ -247,16 +241,8 @@ export const DashboardAdmin: React.FC = () => {
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<
     "all" | "pending" | "paid" | "failed"
   >("all");
-  const [adminPayments, setAdminPayments] = useState<ApiAdminPaymentRow[]>([]);
-  const [adminPaymentsLoading, setAdminPaymentsLoading] = useState(false);
-  const [adminStats, setAdminStats] = useState<ApiAdminStatsOverview | null>(
-    null,
-  );
-  const [adminStatsLoading, setAdminStatsLoading] = useState(false);
 
   // AI cost tracking
-  const [aiUsage, setAiUsage] = useState<ApiAdminAiUsageStats | null>(null);
-  const [aiUsageLoading, setAiUsageLoading] = useState(false);
   const [aiReportPreset, setAiReportPreset] =
     useState<AdminReportPreset>("30d");
   const [aiReportFrom, setAiReportFrom] = useState(
@@ -267,8 +253,8 @@ export const DashboardAdmin: React.FC = () => {
   );
 
   // Cấu hình hệ thống
-  const [depositAmount, setDepositAmountState] = useState<number>(50_000);
-  const [depositInput, setDepositInput] = useState("50000");
+  const [depositAmount, setDepositAmountState] = useState<number | null>(null);
+  const [depositInput, setDepositInput] = useState("");
   const [depositSaving, setDepositSaving] = useState(false);
 
   // Job nhắc lịch (gửi email H-24 / H-1) — admin có thể chạy thủ công.
@@ -293,6 +279,42 @@ export const DashboardAdmin: React.FC = () => {
     locked: boolean;
   } | null>(null);
   const [lockSubmitting, setLockSubmitting] = useState(false);
+  const mutationIds = useRef(new Set<string>());
+  const [pendingActions, setPendingActions] = useState<string[]>([]);
+  const startAction = (key: string) => {
+    if (mutationIds.current.has(key)) return false;
+    mutationIds.current.add(key);
+    setPendingActions([...mutationIds.current]);
+    return true;
+  };
+  const finishAction = (key: string) => {
+    mutationIds.current.delete(key);
+    setPendingActions([...mutationIds.current]);
+  };
+
+  const adminRangeError = reportRangeError(adminReportFrom, adminReportTo);
+  const aiRangeError = reportRangeError(aiReportFrom, aiReportTo);
+  const departmentsResource = useAdminResource("departments", () => api.getDepartments(), [] as ApiDepartment[], tab === "departments" || tab === "users");
+  const usersResource = useAdminResource(`users-${userRoleFilter}`, () => api.getAdminUsers(userRoleFilter === "all" ? undefined : userRoleFilter), [] as ApiAuthUser[], tab === "users");
+  const leaveResource = useAdminResource(`leave-${leaveStatusFilter}`, () => api.getAdminLeaveRequests(leaveStatusFilter === "pending" ? "pending" : undefined), [] as ApiDoctorLeaveRequest[], tab === "leave");
+  const paymentsResource = useAdminResource(`payments-${adminReportFrom}-${adminReportTo}-${paymentStatusFilter}`, () => api.getAdminPayments({ from: adminReportFrom, to: adminReportTo, status: paymentStatusFilter === "all" ? undefined : paymentStatusFilter }), [] as ApiAdminPaymentRow[], tab === "payments" && !adminRangeError);
+  const statsResource = useAdminResource(`stats-${adminReportFrom}-${adminReportTo}`, () => api.getAdminStatsOverview(adminReportFrom, adminReportTo), null as ApiAdminStatsOverview | null, tab === "stats" && !adminRangeError);
+  const aiResource = useAdminResource(`ai-${aiReportFrom}-${aiReportTo}`, () => api.getAdminAiUsageStats(aiReportFrom, aiReportTo), null as ApiAdminAiUsageStats | null, tab === "ai" && !aiRangeError);
+  const configResource = useAdminResource("config", () => api.getAdminConfig(), null as Awaited<ReturnType<typeof api.getAdminConfig>> | null, tab === "config");
+  const { data: departments } = departmentsResource;
+  const { data: users, loading: usersLoading } = usersResource;
+  const { data: leaveList, loading: leaveLoading } = leaveResource;
+  const { data: adminPayments, loading: adminPaymentsLoading } = paymentsResource;
+  const { data: adminStats, loading: adminStatsLoading } = statsResource;
+  const { data: aiUsage, loading: aiUsageLoading } = aiResource;
+  const loadDepartments = departmentsResource.reload;
+  const loadUsers = usersResource.reload;
+  const loadLeaveRequests = leaveResource.reload;
+  useEffect(() => {
+    if (!configResource.data) return;
+    setDepositAmountState(configResource.data.depositAmount);
+    setDepositInput(String(configResource.data.depositAmount));
+  }, [configResource.data]);
 
   const handleSendTestReminder = async () => {
     const id = testApptId.trim();
@@ -353,96 +375,6 @@ export const DashboardAdmin: React.FC = () => {
 
   const currentAdminId = getStoredUser()?.id;
 
-  const loadLeaveRequests = () => {
-    setLeaveLoading(true);
-    const q = leaveStatusFilter === "pending" ? "pending" : undefined;
-    api
-      .getAdminLeaveRequests(q)
-      .then(setLeaveList)
-      .catch(() => setLeaveList([]))
-      .finally(() => setLeaveLoading(false));
-  };
-
-  const loadDepartments = () => {
-    api
-      .getDepartments()
-      .then(setDepartments)
-      .catch(() => setDepartments([]));
-  };
-
-  const loadUsers = () => {
-    setUsersLoading(true);
-    const role = userRoleFilter === "all" ? undefined : userRoleFilter;
-    api
-      .getAdminUsers(role)
-      .then(setUsers)
-      .catch(() => setUsers([]))
-      .finally(() => setUsersLoading(false));
-  };
-
-  useEffect(() => {
-    setLoading(true);
-    setError(null);
-    api
-      .getDepartments()
-      .then(setDepartments)
-      .catch((e) =>
-        setError(e instanceof Error ? e.message : "Không tải được dữ liệu"),
-      )
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => {
-    if (tab === "departments") loadDepartments();
-    else if (tab === "leave") loadLeaveRequests();
-    else if (tab === "users") loadUsers();
-  }, [tab, leaveStatusFilter, userRoleFilter]);
-
-  useEffect(() => {
-    if (tab !== "payments") return;
-    setAdminPaymentsLoading(true);
-    api
-      .getAdminPayments({
-        from: adminReportFrom,
-        to: adminReportTo,
-        status: paymentStatusFilter === "all" ? undefined : paymentStatusFilter,
-      })
-      .then(setAdminPayments)
-      .catch(() => setAdminPayments([]))
-      .finally(() => setAdminPaymentsLoading(false));
-  }, [tab, adminReportFrom, adminReportTo, paymentStatusFilter]);
-
-  useEffect(() => {
-    if (tab !== "stats") return;
-    setAdminStatsLoading(true);
-    api
-      .getAdminStatsOverview(adminReportFrom, adminReportTo)
-      .then(setAdminStats)
-      .catch(() => setAdminStats(null))
-      .finally(() => setAdminStatsLoading(false));
-  }, [tab, adminReportFrom, adminReportTo]);
-
-  useEffect(() => {
-    if (tab !== "ai") return;
-    setAiUsageLoading(true);
-    api
-      .getAdminAiUsageStats(aiReportFrom, aiReportTo)
-      .then(setAiUsage)
-      .catch(() => setAiUsage(null))
-      .finally(() => setAiUsageLoading(false));
-  }, [tab, aiReportFrom, aiReportTo]);
-
-  useEffect(() => {
-    if (tab !== "config") return;
-    api
-      .getAdminConfig()
-      .then((r) => {
-        setDepositAmountState(r.depositAmount);
-        setDepositInput(String(r.depositAmount));
-      })
-      .catch(() => {});
-  }, [tab]);
-
   const applyAiReportPreset = (p: Exclude<AdminReportPreset, "custom">) => {
     const r = adminStatsPresetRange(p);
     setAiReportPreset(p);
@@ -484,7 +416,11 @@ export const DashboardAdmin: React.FC = () => {
     PAGE_SIZE.departments,
     deptSearch,
   );
-  const usersPagination = usePagination(users, PAGE_SIZE.table, userRoleFilter);
+  const filteredUsers = useMemo(() => {
+    const query = userSearch.trim().toLocaleLowerCase("vi-VN");
+    return query ? users.filter(user => [user.fullName, user.email, user.phone ?? ""].some(value => value.toLocaleLowerCase("vi-VN").includes(query))) : users;
+  }, [users, userSearch]);
+  const usersPagination = usePagination(filteredUsers, PAGE_SIZE.table, `${userRoleFilter}-${userSearch}`);
   const paymentsPagination = usePagination(
     adminPayments,
     PAGE_SIZE.table,
@@ -536,11 +472,13 @@ export const DashboardAdmin: React.FC = () => {
   };
 
   const closeDeptForm = () => {
+    if (deptSubmitting) return;
     setDeptFormOpen(false);
     setDeptFieldError(null);
   };
 
   const submitDept = async () => {
+    if (deptSubmitting) return;
     const name = deptName.trim();
     if (!name) {
       const msg = "Tên khoa không được để trống.";
@@ -593,12 +531,15 @@ export const DashboardAdmin: React.FC = () => {
 
   const deleteDept = async (id: string) => {
     if (!window.confirm("Bạn có chắc muốn xóa khoa này?")) return;
+    if (!startAction(`department-${id}`)) return;
     try {
       await api.deleteDepartment(id);
       toast.success("Đã xóa khoa.");
       loadDepartments();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Không vô hiệu hóa được khoa");
+      toast.error(e instanceof Error ? e.message : "Không xóa được khoa");
+    } finally {
+      finishAction(`department-${id}`);
     }
   };
 
@@ -620,6 +561,7 @@ export const DashboardAdmin: React.FC = () => {
   };
 
   const approveLeave = async (id: string) => {
+    if (!startAction(`leave-${id}`)) return;
     try {
       await api.approveLeaveRequest(id);
       toast.success(
@@ -628,21 +570,27 @@ export const DashboardAdmin: React.FC = () => {
       loadLeaveRequests();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Không duyệt được");
+    } finally {
+      finishAction(`leave-${id}`);
     }
   };
 
   const rejectLeave = async (id: string) => {
     if (!window.confirm("Từ chối đơn nghỉ phép này?")) return;
+    if (!startAction(`leave-${id}`)) return;
     try {
       await api.rejectLeaveRequest(id);
       toast.success("Đã từ chối đơn.");
       loadLeaveRequests();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Không từ chối được");
+    } finally {
+      finishAction(`leave-${id}`);
     }
   };
 
   const submitDoctor = async () => {
+    if (doctorSubmitting) return;
     if (
       !doctorForm.email.trim() ||
       !doctorForm.password ||
@@ -692,6 +640,7 @@ export const DashboardAdmin: React.FC = () => {
   };
 
   const openEditDoctor = async (d: ApiDoctor) => {
+    if (!startAction("edit-doctor")) return;
     setEditDoctorError(null);
     setEditDoctorLoading(true);
     try {
@@ -714,10 +663,12 @@ export const DashboardAdmin: React.FC = () => {
       );
     } finally {
       setEditDoctorLoading(false);
+      finishAction("edit-doctor");
     }
   };
 
   const submitEditDoctor = async () => {
+    if (editDoctorSubmitting) return;
     if (
       !editDoctorId ||
       !editDoctorForm.email.trim() ||
@@ -753,6 +704,7 @@ export const DashboardAdmin: React.FC = () => {
   };
 
   const submitPwdDoctor = async () => {
+    if (pwdSubmitting) return;
     if (!pwdDoctorId) return;
     setPwdError(null);
     setPwdFieldErrors(null);
@@ -802,6 +754,7 @@ export const DashboardAdmin: React.FC = () => {
   };
 
   const submitCreateManagedUser = async () => {
+    if (createUserSubmitting) return;
     const em = createUserForm.email.trim();
     const pw = createUserForm.password;
     const fn = createUserForm.fullName.trim();
@@ -840,22 +793,27 @@ export const DashboardAdmin: React.FC = () => {
   };
 
   const deleteManagedUserRow = async (u: ApiAuthUser) => {
+    if (u.id === currentAdminId) return;
     if (
       !window.confirm(
         `Vô hiệu hóa tài khoản ${u.email}? Hồ sơ và giao dịch được giữ nguyên.`,
       )
     )
       return;
+    if (!startAction(`user-${u.id}`)) return;
     try {
       await api.adminDeleteUser(u.id);
       toast.success("Đã vô hiệu hóa tài khoản.");
       loadUsers();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Không vô hiệu hóa được");
+    } finally {
+      finishAction(`user-${u.id}`);
     }
   };
 
   const toggleDoctorLock = (u: ApiAuthUser) => {
+    if (u.id === currentAdminId || lockSubmitting) return;
     setLockTarget({
       id: u.id,
       name: u.fullName,
@@ -871,7 +829,7 @@ export const DashboardAdmin: React.FC = () => {
   };
 
   const submitDoctorLock = async () => {
-    if (!lockTarget) return;
+    if (!lockTarget || lockSubmitting) return;
     setLockSubmitting(true);
     try {
       const res = await api.setUserLocked(lockTarget.id, lockTarget.locked);
@@ -888,30 +846,19 @@ export const DashboardAdmin: React.FC = () => {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="max-w-6xl mx-auto px-4 py-16 flex items-center justify-center">
-        <Loader2 className="w-10 h-10 text-primary animate-spin" />
-      </div>
-    );
-  }
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <h1 className="text-2xl font-bold text-slate-900 mb-6">
         Dashboard quản trị
       </h1>
-      {error && (
-        <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
-          {error}
-        </div>
-      )}
 
       <div className="flex gap-1 border-b border-slate-200 mb-6 overflow-x-auto pb-px scrollbar-none">
         {(
           [
             { id: "departments", icon: Building2, label: "Quản lý khoa" },
             { id: "users", icon: Users, label: "Người dùng" },
+            { id: "appointments", icon: Stethoscope, label: "Lịch hẹn" },
             { id: "payments", icon: CreditCard, label: "Thanh toán" },
             { id: "stats", icon: BarChart3, label: "Báo cáo" },
             { id: "ads", icon: Megaphone, label: "Quảng cáo" },
@@ -935,6 +882,13 @@ export const DashboardAdmin: React.FC = () => {
         ))}
       </div>
 
+      {tab === "appointments" && <AdminAppointments />}
+      {tab === "departments" && <AdminLoadError message={departmentsResource.error} retry={loadDepartments} />}
+      {tab === "users" && <><AdminLoadError message={usersResource.error} retry={loadUsers} /><AdminLoadError message={departmentsResource.error} retry={loadDepartments} /></>}
+      {tab === "leave" && <AdminLoadError message={leaveResource.error} retry={loadLeaveRequests} />}
+      {(tab === "payments" || tab === "stats") && <AdminLoadError message={adminRangeError || (tab === "payments" ? paymentsResource.error : statsResource.error)} retry={adminRangeError ? undefined : tab === "payments" ? paymentsResource.reload : statsResource.reload} />}
+      {tab === "ai" && <AdminLoadError message={aiRangeError || aiResource.error} retry={aiRangeError ? undefined : aiResource.reload} />}
+      {tab === "config" && <AdminLoadError message={configResource.error} retry={configResource.reload} />}
       {tab === "departments" && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
@@ -959,6 +913,7 @@ export const DashboardAdmin: React.FC = () => {
               <button
                 type="button"
                 onClick={openAddDept}
+                disabled={departmentsResource.loading || !!departmentsResource.error}
                 className="px-4 py-2 bg-primary text-white rounded-xl font-medium flex items-center gap-2 hover:bg-primary/90 shrink-0"
               >
                 <Plus className="w-4 h-4" />
@@ -966,7 +921,7 @@ export const DashboardAdmin: React.FC = () => {
               </button>
             </div>
           </div>
-          {departments.length === 0 ? (
+          {departmentsResource.error ? null : departmentsResource.loading ? <div className="flex justify-center p-10"><Loader2 aria-label="Đang tải khoa" className="h-8 w-8 animate-spin text-primary" /></div> : departments.length === 0 ? (
             <p className="p-8 text-center text-slate-500 text-sm">
               Chưa có khoa nào. Bấm «Thêm khoa» để tạo.
             </p>
@@ -1006,6 +961,7 @@ export const DashboardAdmin: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => deleteDept(d.id)}
+                      disabled={pendingActions.includes(`department-${d.id}`)}
                       className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg"
                       title="Xóa"
                     >
@@ -1016,7 +972,7 @@ export const DashboardAdmin: React.FC = () => {
               ))}
             </ul>
           )}
-          {filteredDepartments.length > 0 && (
+          {!departmentsResource.loading && !departmentsResource.error && filteredDepartments.length > 0 && (
             <div className="px-4 pb-4">
               <ListPagination
                 page={deptPagination.page}
@@ -1038,9 +994,11 @@ export const DashboardAdmin: React.FC = () => {
               Danh sách người dùng
             </h2>
             <div className="flex flex-wrap items-center gap-2">
+              <input type="search" aria-label="Tìm người dùng" value={userSearch} onChange={event => setUserSearch(event.target.value)} placeholder="Tìm tên, email, số điện thoại…" className="w-full sm:w-64 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
               <button
                 type="button"
                 onClick={openAddDoctor}
+                disabled={departmentsResource.loading || !!departmentsResource.error}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-primary text-primary text-sm font-bold hover:bg-primary/5 shadow-sm"
               >
                 <Stethoscope className="w-4 h-4" />
@@ -1091,13 +1049,13 @@ export const DashboardAdmin: React.FC = () => {
               </div>
             </div>
           </div>
-          {usersLoading ? (
+          {usersResource.error ? null : usersLoading ? (
             <div className="p-12 flex justify-center">
               <Loader2 className="w-10 h-10 text-primary animate-spin" />
             </div>
-          ) : users.length === 0 ? (
+          ) : filteredUsers.length === 0 ? (
             <p className="p-8 text-center text-slate-500 text-sm">
-              Không có người dùng.
+              Không có người dùng phù hợp.
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -1129,7 +1087,7 @@ export const DashboardAdmin: React.FC = () => {
                     <tr
                       key={u.id}
                       className={`hover:bg-slate-50/50 ${
-                        u.role === "doctor" && u.isLocked
+                        u.isLocked
                           ? "bg-amber-50/60 ring-1 ring-inset ring-amber-200"
                           : ""
                       }`}
@@ -1158,7 +1116,7 @@ export const DashboardAdmin: React.FC = () => {
                                     ? "Thu ngân"
                                     : "Bệnh nhân"}
                           </span>
-                          {u.role === "doctor" && u.isLocked ? (
+                          {u.isLocked ? (
                             <span className="text-[11px] font-extrabold px-2 py-1 rounded-md bg-amber-100 text-amber-900 border border-amber-200">
                               Đã khóa
                             </span>
@@ -1175,6 +1133,7 @@ export const DashboardAdmin: React.FC = () => {
                           {u.role === "doctor" ? (
                             <button
                               type="button"
+                              disabled={editDoctorLoading}
                               onClick={() =>
                                 void openEditDoctor({
                                   id: u.id,
@@ -1193,7 +1152,7 @@ export const DashboardAdmin: React.FC = () => {
                             >
                               <Pencil className="w-4 h-4" />
                             </button>
-                          ) : null}
+                          ) : <button type="button" onClick={() => setManagedUser(u)} className="p-2 text-slate-500 hover:text-primary hover:bg-primary/10 rounded-lg" title="Sửa tài khoản"><Pencil className="w-4 h-4" /></button>}
                           <button
                             type="button"
                             onClick={() => openPwdAnyUser(u)}
@@ -1205,6 +1164,7 @@ export const DashboardAdmin: React.FC = () => {
                           {
                             <button
                               type="button"
+                              disabled={u.id === currentAdminId || pendingActions.includes(`user-${u.id}`)}
                               onClick={() => void toggleDoctorLock(u)}
                               className={`p-2 rounded-lg ${
                                 u.isLocked
@@ -1222,7 +1182,7 @@ export const DashboardAdmin: React.FC = () => {
                           }
                           <button
                             type="button"
-                            disabled={u.id === currentAdminId}
+                            disabled={u.id === currentAdminId || pendingActions.includes(`user-${u.id}`)}
                             onClick={() => deleteManagedUserRow(u)}
                             className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg disabled:opacity-40 disabled:pointer-events-none"
                             title={
@@ -1241,7 +1201,7 @@ export const DashboardAdmin: React.FC = () => {
               </table>
             </div>
           )}
-          {!usersLoading && users.length > 0 && (
+          {!usersLoading && !usersResource.error && filteredUsers.length > 0 && (
             <div className="px-4 pb-4">
               <ListPagination
                 page={usersPagination.page}
@@ -1345,7 +1305,7 @@ export const DashboardAdmin: React.FC = () => {
                 {formatShortDateVi(adminReportTo)})
               </p>
             </div>
-            {adminPaymentsLoading ? (
+            {adminRangeError || paymentsResource.error ? null : adminPaymentsLoading ? (
               <div className="p-12 flex justify-center">
                 <Loader2 className="w-10 h-10 text-primary animate-spin" />
               </div>
@@ -1440,7 +1400,7 @@ export const DashboardAdmin: React.FC = () => {
                 </table>
               </div>
             )}
-            {!adminPaymentsLoading && adminPayments.length > 0 && (
+            {!adminPaymentsLoading && !paymentsResource.error && !adminRangeError && adminPayments.length > 0 && (
               <div className="px-4 pb-4">
                 <ListPagination
                   page={paymentsPagination.page}
@@ -1616,7 +1576,7 @@ export const DashboardAdmin: React.FC = () => {
             </div>
           </div>
 
-          {adminStatsLoading ? (
+          {adminRangeError || statsResource.error ? null : adminStatsLoading ? (
             <div className="flex justify-center py-16">
               <Loader2 className="w-10 h-10 text-primary animate-spin" />
             </div>
@@ -1867,7 +1827,7 @@ export const DashboardAdmin: React.FC = () => {
             </div>
           </div>
 
-          {aiUsageLoading ? (
+          {aiRangeError || aiResource.error ? null : aiUsageLoading ? (
             <div className="flex justify-center py-16">
               <Loader2 className="w-10 h-10 text-primary animate-spin" />
             </div>
@@ -2083,7 +2043,7 @@ export const DashboardAdmin: React.FC = () => {
               </button>
             </div>
           </div>
-          {leaveLoading ? (
+          {leaveResource.error ? null : leaveLoading ? (
             <div className="p-12 flex justify-center">
               <Loader2 className="w-10 h-10 text-primary animate-spin" />
             </div>
@@ -2163,6 +2123,7 @@ export const DashboardAdmin: React.FC = () => {
                             <div className="flex flex-wrap gap-1">
                               <button
                                 type="button"
+                                disabled={pendingActions.includes(`leave-${r.id}`)}
                                 onClick={() => approveLeave(r.id)}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
                               >
@@ -2170,6 +2131,7 @@ export const DashboardAdmin: React.FC = () => {
                               </button>
                               <button
                                 type="button"
+                                disabled={pendingActions.includes(`leave-${r.id}`)}
                                 onClick={() => rejectLeave(r.id)}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-50"
                               >
@@ -2187,7 +2149,7 @@ export const DashboardAdmin: React.FC = () => {
               </table>
             </div>
           )}
-          {!leaveLoading && leaveList.length > 0 && (
+          {!leaveLoading && !leaveResource.error && leaveList.length > 0 && (
             <div className="px-4 pb-4">
               <ListPagination
                 page={leavePagination.page}
@@ -2220,7 +2182,7 @@ export const DashboardAdmin: React.FC = () => {
               <div className="ml-auto text-right">
                 <p className="text-xs text-slate-400">Hiện tại</p>
                 <p className="text-lg font-black text-primary tabular-nums">
-                  {depositAmount.toLocaleString("vi-VN")}đ
+                  {depositAmount === null || configResource.loading || configResource.error ? "Chưa tải được" : `${depositAmount.toLocaleString("vi-VN")}đ`}
                 </p>
               </div>
             </div>
@@ -2239,6 +2201,7 @@ export const DashboardAdmin: React.FC = () => {
                     max={10_000_000}
                     step={1000}
                     value={depositInput}
+                    disabled={depositSaving || configResource.loading || !!configResource.error || depositAmount === null}
                     onChange={(e) => {
                       const raw = e.target.value;
                       // Chặn số âm ngay tại input
@@ -2258,20 +2221,18 @@ export const DashboardAdmin: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  disabled={depositSaving}
+                  disabled={depositSaving || configResource.loading || !!configResource.error || depositAmount === null}
                   onClick={async () => {
-                    const val = Number(depositInput);
-                    if (!Number.isFinite(val) || val < 1_000) {
-                      toast.error(
-                        "Tiền cọc phải là số nguyên dương tối thiểu 1.000 VND",
-                      );
-                      return;
-                    }
+                    if (depositSaving || configResource.loading || configResource.error || depositAmount === null) return;
+                    let val: number;
+                    try { val = parseDepositAmount(depositInput); }
+                    catch (error) { toast.error(error instanceof Error ? error.message : "Tiền cọc không hợp lệ."); return; }
                     setDepositSaving(true);
                     try {
                       const res = await api.setDepositAmount(val);
                       setDepositAmountState(res.depositAmount);
                       setDepositInput(String(res.depositAmount));
+                      window.dispatchEvent(new Event(BOOKING_POLICY_UPDATED_EVENT));
                       toast.success(res.message);
                     } catch (e) {
                       toast.error(
@@ -2300,6 +2261,7 @@ export const DashboardAdmin: React.FC = () => {
         </div>
       )}
 
+      {managedUser && <ManagedUserEditor key={managedUser.id} user={managedUser} currentAdminId={currentAdminId} onClose={() => setManagedUser(null)} onSaved={() => { loadUsers(); toast.success("Đã cập nhật tài khoản."); }} />}
       {/* Modal form khoa */}
       {deptFormOpen && (
         <ModalOverlay open onClose={closeDeptForm}>
@@ -2374,10 +2336,10 @@ export const DashboardAdmin: React.FC = () => {
 
       {/* Modal form thêm bác sĩ */}
       {doctorFormOpen && (
-        <ModalOverlay open onClose={() => setDoctorFormOpen(false)}>
+        <ModalOverlay open onClose={() => !doctorSubmitting && setDoctorFormOpen(false)}>
           <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full p-6 sm:p-8 my-8 relative pr-12 sm:pr-14">
             <ModalCloseButton
-              onClose={() => setDoctorFormOpen(false)}
+              onClose={() => !doctorSubmitting && setDoctorFormOpen(false)}
               disabled={doctorSubmitting}
             />
             <h3 className="text-xl font-bold text-slate-900 mb-6 pr-2">
@@ -2562,7 +2524,7 @@ export const DashboardAdmin: React.FC = () => {
             </div>
             <div className="flex gap-2 mt-8">
               <button
-                onClick={() => setDoctorFormOpen(false)}
+                onClick={() => !doctorSubmitting && setDoctorFormOpen(false)}
                 className="flex-1 py-2 border border-slate-200 rounded-xl font-medium text-slate-700"
               >
                 Hủy
@@ -2583,10 +2545,10 @@ export const DashboardAdmin: React.FC = () => {
       )}
 
       {editDoctorOpen && (
-        <ModalOverlay open onClose={() => setEditDoctorOpen(false)}>
+        <ModalOverlay open onClose={() => !editDoctorSubmitting && setEditDoctorOpen(false)}>
           <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full p-6 sm:p-8 my-8 relative pr-12 sm:pr-14">
             <ModalCloseButton
-              onClose={() => setEditDoctorOpen(false)}
+              onClose={() => !editDoctorSubmitting && setEditDoctorOpen(false)}
               disabled={editDoctorSubmitting || editDoctorLoading}
             />
             {editDoctorLoading ? (
@@ -2749,7 +2711,7 @@ export const DashboardAdmin: React.FC = () => {
             <div className="flex gap-2 mt-8">
               <button
                 type="button"
-                onClick={() => setEditDoctorOpen(false)}
+                onClick={() => !editDoctorSubmitting && setEditDoctorOpen(false)}
                 className="flex-1 py-2 border border-slate-200 rounded-xl font-medium text-slate-700"
               >
                 Hủy
@@ -2777,7 +2739,7 @@ export const DashboardAdmin: React.FC = () => {
         >
           <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 relative pr-12">
             <ModalCloseButton
-              onClose={() => setCreateUserOpen(false)}
+              onClose={() => !createUserSubmitting && setCreateUserOpen(false)}
               disabled={createUserSubmitting}
             />
             <h3 className="text-lg font-bold text-slate-900 mb-1 pr-2">
@@ -2864,7 +2826,7 @@ export const DashboardAdmin: React.FC = () => {
             <div className="flex gap-2 mt-6">
               <button
                 type="button"
-                onClick={() => setCreateUserOpen(false)}
+                onClick={() => !createUserSubmitting && setCreateUserOpen(false)}
                 disabled={createUserSubmitting}
                 className="flex-1 py-2 border border-slate-200 rounded-xl font-medium text-slate-700"
               >
@@ -2887,10 +2849,10 @@ export const DashboardAdmin: React.FC = () => {
       )}
 
       {pwdModalOpen && (
-        <ModalOverlay open onClose={() => setPwdModalOpen(false)}>
+        <ModalOverlay open onClose={() => !pwdSubmitting && setPwdModalOpen(false)}>
           <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 relative pr-12">
             <ModalCloseButton
-              onClose={() => setPwdModalOpen(false)}
+              onClose={() => !pwdSubmitting && setPwdModalOpen(false)}
               disabled={pwdSubmitting}
             />
             <h3 className="text-lg font-bold text-slate-900 mb-1 pr-2">
@@ -2948,7 +2910,7 @@ export const DashboardAdmin: React.FC = () => {
             <div className="flex gap-2 mt-6">
               <button
                 type="button"
-                onClick={() => setPwdModalOpen(false)}
+                onClick={() => !pwdSubmitting && setPwdModalOpen(false)}
                 className="flex-1 py-2 border border-slate-200 rounded-xl font-medium text-slate-700"
               >
                 Hủy

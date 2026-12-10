@@ -1,6 +1,8 @@
 import {
   Body,
   Controller,
+  Get,
+  Query,
   Param,
   ParseUUIDPipe,
   Post,
@@ -25,6 +27,12 @@ export class AdminAppointmentsController {
     private readonly appointments: AppointmentsService,
     private readonly reminders: AppointmentRemindersService,
   ) {}
+
+  @Get()
+  @Roles('admin')
+  list(@Query() filters: { from?: string; to?: string; status?: string; q?: string; page?: string }) {
+    return this.appointments.listForAdmin(filters);
+  }
 
   /**
    * Admin force-cancel một cuộc hẹn — dùng khi bác sĩ ốm đột xuất, khiếu nại,

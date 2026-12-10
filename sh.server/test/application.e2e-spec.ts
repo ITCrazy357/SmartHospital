@@ -96,6 +96,19 @@ integration('full application module and HTTP clinic workflow on disposable Post
     }
   });
 
+  it('protects the admin appointment list with real JWT and role checks', async () => {
+    await request(app.getHttpServer()).get('/admin/appointments?from=2026-12-11&to=2026-12-11').expect(401);
+    for (const role of ['user','doctor','receptionist','cashier'] as const) {
+      await request(app.getHttpServer()).get('/admin/appointments?from=2026-12-11&to=2026-12-11')
+        .set('Authorization', `Bearer ${tokens[role]}`).expect(403);
+    }
+    await request(app.getHttpServer()).get('/admin/appointments?from=2026-02-30&to=2026-12-11')
+      .set('Authorization', `Bearer ${tokens.admin}`).expect(400);
+    const response=await request(app.getHttpServer()).get('/admin/appointments?from=2026-12-11&to=2026-12-11')
+      .set('Authorization', `Bearer ${tokens.admin}`).expect(200);
+    expect(response.body).toMatchObject({items:[],total:0,page:1,pageSize:20});
+  });
+
   const call = (role: Role, method: 'get' | 'post', path: string, body?: Record<string, unknown>) => {
     const pending = request(app.getHttpServer())[method](path).set('Authorization', `Bearer ${tokens[role]}`);
     return body === undefined ? pending : pending.send(body);

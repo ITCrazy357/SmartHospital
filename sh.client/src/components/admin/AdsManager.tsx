@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ImageIcon,
   Loader2,
@@ -26,6 +26,9 @@ import { useToast } from '../../contexts/ToastContext';
 import { ModalCloseButton, ModalOverlay } from '../ModalOverlay';
 import { ListPagination } from '../ListPagination';
 import { usePagination, PAGE_SIZE } from '../../utils/usePagination';
+import { useAdminResource } from './useAdminResource';
+import { AdminLoadError } from './AdminLoadError';
+import { adDateError } from './admin-workflows';
 
 const placementLabel: Record<AdPlacement, string> = {
   home_hero: 'Trang chủ — Banner Hero',
@@ -87,8 +90,6 @@ const emptyForm: ApiAdUpsertBody = {
 
 export const AdsManager: React.FC = () => {
   const toast = useToast();
-  const [list, setList] = useState<ApiAdminAd[]>([]);
-  const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'' | AdStatus>('');
   const [placementFilter, setPlacementFilter] = useState<'' | AdPlacement>('');
   const [searchQ, setSearchQ] = useState('');
@@ -104,23 +105,19 @@ export const AdsManager: React.FC = () => {
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ApiAdminAd | null>(null);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
-
-  const loadList = () => {
-    setLoading(true);
-    api
-      .getAdminAds({
+  const statusRequests = useRef(new Set<string>());
+  const [statusPending, setStatusPending] = useState<string[]>([]);
+  const resource = useAdminResource(JSON.stringify([statusFilter, placementFilter, searchQ]),
+    () => api.getAdminAds({
         status: statusFilter || '',
         placement: placementFilter || '',
         q: searchQ || undefined,
-      })
-      .then(setList)
-      .catch(() => setList([]))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    loadList();
-  }, [statusFilter, placementFilter, searchQ]);
+      }), [] as ApiAdminAd[]);
+  const { data: list, loading } = resource;
+  const loadList = resource.reload;
+  useEffect(() => () => {
+    if (imagePreview?.startsWith('blob:')) URL.revokeObjectURL(imagePreview);
+  }, [imagePreview]);
 
   const adsPage = usePagination(list, PAGE_SIZE.table, `${statusFilter}-${placementFilter}-${searchQ}`);
 
@@ -173,6 +170,7 @@ export const AdsManager: React.FC = () => {
   };
 
   const submitForm = async () => {
+    if (submitting) return;
     setFormError(null);
     if (!form.title || form.title.trim() === '') {
       setFormError('Tiêu đề bắt buộc.');
@@ -182,12 +180,8 @@ export const AdsManager: React.FC = () => {
       setFormError('Chọn ít nhất 1 vị trí hiển thị.');
       return;
     }
-    if (form.startAt && form.endAt) {
-      if (new Date(form.startAt).getTime() >= new Date(form.endAt).getTime()) {
-        setFormError('Thời gian bắt đầu phải nhỏ hơn thời gian kết thúc.');
-        return;
-      }
-    }
+    const dateError = adDateError(form.startAt ?? '', form.endAt ?? '');
+    if (dateError) { setFormError(dateError); return; }
 
     const payload: ApiAdUpsertBody = {
       ...form,
@@ -215,6 +209,9 @@ export const AdsManager: React.FC = () => {
   };
 
   const toggleStatus = async (a: ApiAdminAd) => {
+    if (statusRequests.current.has(a.id)) return;
+    statusRequests.current.add(a.id);
+    setStatusPending([...statusRequests.current]);
     const next: AdStatus = a.status === 'active' ? 'paused' : 'active';
     try {
       await api.patchAdminAdStatus(a.id, next);
@@ -222,11 +219,14 @@ export const AdsManager: React.FC = () => {
       loadList();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Không đổi được trạng thái');
+    } finally {
+      statusRequests.current.delete(a.id);
+      setStatusPending([...statusRequests.current]);
     }
   };
 
   const executeDeleteAd = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || deleteSubmitting) return;
     setDeleteSubmitting(true);
     try {
       await api.deleteAdminAd(deleteTarget.id);
@@ -249,6 +249,7 @@ export const AdsManager: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      <AdminLoadError message={resource.error} retry={loadList} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-slate-900">Quản lý quảng cáo</h2>
@@ -322,7 +323,7 @@ export const AdsManager: React.FC = () => {
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        {loading ? (
+        {resource.error ? null : loading ? (
           <div className="p-12 flex justify-center">
             <Loader2 className="w-10 h-10 text-primary animate-spin" />
           </div>
@@ -443,6 +444,7 @@ export const AdsManager: React.FC = () => {
                                   : 'Bật hiển thị'
                             }
                             disabled={
+                              statusPending.includes(a.id) ||
                               a.status === 'archived' ||
                               a.status === 'draft' ||
                               a.status === 'expired'
@@ -479,7 +481,7 @@ export const AdsManager: React.FC = () => {
             </table>
           </div>
         )}
-        {!loading && list.length > 0 && (
+        {!loading && !resource.error && list.length > 0 && (
           <div className="px-4 pb-4">
             <ListPagination
               page={adsPage.page}
