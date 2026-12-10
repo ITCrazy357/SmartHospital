@@ -459,12 +459,7 @@ const App: React.FC = () => {
           />
         );
       case "dashboard-doctor":
-        return (
-          <DashboardDoctor
-            key={user?.id ?? "guest"}
-            onOpenClinic={() => handleNavigate("dashboard-clinic")}
-          />
-        );
+        return <DashboardDoctor key={user?.id ?? "guest"} />;
       case "dashboard-admin":
         return <DashboardAdmin key={user?.id ?? "guest"} />;
       case "dashboard-ai":

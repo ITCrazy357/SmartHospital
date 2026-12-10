@@ -266,9 +266,7 @@ const RESOURCE_LABELS: Record<ResourceKey, string> = {
   stats: "Thống kê",
 };
 
-export const DashboardDoctor: React.FC<{ onOpenClinic?: () => void }> = ({
-  onOpenClinic,
-}) => {
+export const DashboardDoctor: React.FC = () => {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<DoctorTab>("overview");
 
@@ -744,15 +742,6 @@ export const DashboardDoctor: React.FC<{ onOpenClinic?: () => void }> = ({
               >
                 Tải lại dữ liệu
               </button>
-              {onOpenClinic && (
-                <button
-                  type="button"
-                  className="workspace-button workspace-button-primary"
-                  onClick={onOpenClinic}
-                >
-                  Mở phòng khám
-                </button>
-              )}
               {!pendingMedicalLoading && pendingCount > 0 ? (
                 <div className="flex items-center gap-2 rounded-2xl bg-amber-50 border border-amber-200/80 px-4 py-2 text-sm text-amber-950 shadow-sm">
                   <span className="font-semibold tabular-nums text-lg">

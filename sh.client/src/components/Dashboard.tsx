@@ -9,13 +9,8 @@ import {
   Clock3,
   Stethoscope,
   ClipboardList,
-  Pencil,
-  Save,
-  X,
   Wallet,
   Receipt,
-  Mail,
-  Phone,
   XCircle,
   Filter,
   FileText,
@@ -25,16 +20,11 @@ import {
   AlertCircle,
   Trash2,
   AlertTriangle,
-  Eye,
-  EyeOff,
 } from "lucide-react";
 import {
   api,
   resolveApiAssetUrl,
   ApiRequestError,
-  clearStoredAuth,
-  getStoredToken,
-  AUTH_CLEARED_EVENT,
 } from "../api/client";
 import type {
   ApiAppointment,
@@ -42,14 +32,9 @@ import type {
   ApiPatientMedicalRecord,
   ApiPaymentHistoryItem,
 } from "../api/client";
-import { AvatarPicker } from "./AvatarPicker";
 import { ModalOverlay, ModalCloseButton } from "./ModalOverlay";
 import { useToast } from "../contexts/ToastContext";
 import { formatDoctorName } from "../utils/formatDoctorName";
-import {
-  validateStrongPassword,
-  validateUpdateProfileForm,
-} from "../utils/patient-register.validation";
 import { AdSlotSection } from "./AdSlotSection";
 import { PatientAppointmentTools } from "./PatientAppointmentTools";
 import {
@@ -195,35 +180,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const recordRequests = useRef(createRequestSequence());
   const cancelSubmitting = useRef(false);
 
-  const [avatarBusy, setAvatarBusy] = useState(false);
-  const [avatarError, setAvatarError] = useState<string | null>(null);
-  const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
-
-  const [editingProfile, setEditingProfile] = useState(false);
-  const [editForm, setEditForm] = useState<{ fullName: string; phone: string }>(
-    {
-      fullName: "",
-      phone: "",
-    },
-  );
-  const [editFieldErrors, setEditFieldErrors] = useState<
-    Record<string, string>
-  >({});
-  const [editError, setEditError] = useState<string | null>(null);
-  const [editBusy, setEditBusy] = useState(false);
-  const [pwdForm, setPwdForm] = useState<{
-    currentPassword: string;
-    password: string;
-    confirmPassword: string;
-  }>({
-    currentPassword: "",
-    password: "",
-    confirmPassword: "",
-  });
-  const [showCurrentPwd, setShowCurrentPwd] = useState(false);
-  const [showNewPwd, setShowNewPwd] = useState(false);
-  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
-
   const [activeTab, setActiveTab] = useState<DashboardTab>("upcoming");
   const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>("all");
 
@@ -333,143 +289,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
       cancelled = true;
     };
   }, [user?.id, onProfileUpdated]);
-
-  const handlePatientAvatarChange = async (file: File | null) => {
-    const originalToken = getStoredToken();
-    setAvatarError(null);
-    if (!file) {
-      setPendingAvatarFile(null);
-      return;
-    }
-    setPendingAvatarFile(file);
-    setAvatarBusy(true);
-    try {
-      const { user: u } = await api.updateMyAvatar(file);
-      if (!originalToken || getStoredToken() !== originalToken) return;
-      onProfileUpdated(u);
-      setPendingAvatarFile(null);
-      toast.success("Đã cập nhật ảnh đại diện.");
-    } catch (e) {
-      setAvatarError(e instanceof Error ? e.message : "Không tải được ảnh");
-    } finally {
-      setAvatarBusy(false);
-    }
-  };
-
-  const startEditProfile = () => {
-    if (!user) return;
-    setEditForm({
-      fullName: user.fullName ?? "",
-      phone: user.phone ?? "",
-    });
-    setPwdForm({ currentPassword: "", password: "", confirmPassword: "" });
-    setShowCurrentPwd(false);
-    setShowNewPwd(false);
-    setShowConfirmPwd(false);
-    setEditFieldErrors({});
-    setEditError(null);
-    setEditingProfile(true);
-  };
-
-  const cancelEditProfile = () => {
-    setPwdForm({ currentPassword: "", password: "", confirmPassword: "" });
-    setEditingProfile(false);
-    setEditFieldErrors({});
-    setEditError(null);
-    setShowCurrentPwd(false);
-    setShowNewPwd(false);
-    setShowConfirmPwd(false);
-  };
-
-  const submitEditProfile = async () => {
-    if (!user) return;
-    const originalToken = getStoredToken();
-    const clientErr = validateUpdateProfileForm({
-      fullName: editForm.fullName,
-      phone: editForm.phone,
-    });
-    if (clientErr) {
-      setEditFieldErrors(clientErr);
-      setEditError(null);
-      return;
-    }
-    const wantChangePwd = Boolean(
-      pwdForm.currentPassword.trim() ||
-      pwdForm.password.trim() ||
-      pwdForm.confirmPassword.trim(),
-    );
-
-    if (wantChangePwd) {
-      const fe: Record<string, string> = {};
-      if (!pwdForm.currentPassword.trim())
-        fe.currentPassword = "Vui lòng nhập mật khẩu hiện tại";
-      if (!pwdForm.password.trim()) fe.password = "Vui lòng nhập mật khẩu mới";
-      if (!pwdForm.confirmPassword.trim())
-        fe.confirmPassword = "Vui lòng nhập lại mật khẩu mới";
-      if (
-        pwdForm.password &&
-        pwdForm.confirmPassword &&
-        pwdForm.password !== pwdForm.confirmPassword
-      ) {
-        fe.confirmPassword = "Mật khẩu nhập lại không khớp";
-      }
-      const pwdErr = pwdForm.password
-        ? validateStrongPassword(pwdForm.password)
-        : null;
-      if (pwdErr) fe.password = pwdErr;
-      if (Object.keys(fe).length > 0) {
-        setEditFieldErrors((prev) => ({ ...prev, ...fe }));
-        return;
-      }
-    }
-
-    setEditBusy(true);
-    setEditError(null);
-    setEditFieldErrors({});
-    let profileSaved = false;
-    try {
-      const { user: u } = await api.updateMyProfile({
-        fullName: editForm.fullName.trim(),
-        phone: editForm.phone.trim(),
-      });
-      if (!originalToken || getStoredToken() !== originalToken) return;
-      onProfileUpdated(u);
-      profileSaved = true;
-      if (wantChangePwd) {
-        await api.changeMyPassword(pwdForm);
-        if (getStoredToken() !== originalToken) return;
-        setPwdForm({ currentPassword: "", password: "", confirmPassword: "" });
-        clearStoredAuth();
-        window.dispatchEvent(
-          new CustomEvent(AUTH_CLEARED_EVENT, {
-            detail: { reason: "password_changed" },
-          }),
-        );
-        toast.success("Đã lưu hồ sơ và đổi mật khẩu. Vui lòng đăng nhập lại.");
-        return;
-      }
-      setEditingProfile(false);
-      toast.success(
-        wantChangePwd
-          ? "Đã cập nhật hồ sơ và đổi mật khẩu."
-          : "Đã cập nhật hồ sơ.",
-      );
-    } catch (e) {
-      if (e instanceof ApiRequestError && e.fieldErrors) {
-        setEditFieldErrors(e.fieldErrors);
-        if (profileSaved)
-          setEditError(
-            "Thông tin cá nhân đã được lưu. Mật khẩu chưa đổi; vui lòng kiểm tra và thử lại.",
-          );
-      } else {
-        setEditError(
-          `${profileSaved ? "Thông tin cá nhân đã được lưu. Chưa đổi được mật khẩu: " : ""}${e instanceof Error ? e.message : "Không cập nhật được hồ sơ"}`,
-        );
-      }
-    } finally {
-      setEditBusy(false);
-    }
-  };
 
   const { upcoming, past } = useMemo(
     () => partitionPatientAppointments(appointments, now),
@@ -586,348 +405,22 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
   };
 
-  const firstName = user?.fullName?.trim().split(/\s+/).pop() ?? "bạn";
-
   return (
-    <div className="">
+    <div>
       <div className="workspace-page">
         <AdSlotSection placement="dashboard_user" aspect="6/1" />
-        {/* HERO: Profile card */}
         {showPatientProfile && user && (
-          <section className="relative overflow-hidden workspace-card">
-            <div className="absolute inset-x-0 top-0 h-32 bg-[#eaf4f5] pointer-events-none" />
-            <div className="relative p-6 sm:p-8">
-              {(avatarError || editError) && (
-                <div className="mb-5 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
-                  {avatarError || editError}
-                </div>
-              )}
-
-              {!editingProfile ? (
-                <div className="flex flex-col sm:flex-row sm:items-center gap-6">
-                  <div className="flex flex-col items-center sm:items-start gap-2 shrink-0">
-                    <AvatarPicker
-                      file={pendingAvatarFile}
-                      onChange={(f) => void handlePatientAvatarChange(f)}
-                      existingImageUrl={resolveApiAssetUrl(user.avatarUrl)}
-                      label="Ảnh đại diện"
-                      size="md"
-                      disabled={avatarBusy}
-                    />
-                    {avatarBusy ? (
-                      <p className="text-xs font-medium text-primary inline-flex items-center gap-1.5">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        Đang tải lên…
-                      </p>
-                    ) : null}
-                  </div>
-
-                  <div className="flex-1 min-w-0 text-center sm:text-left">
-                    <p className="text-xs font-semibold text-primary uppercase tracking-wider mb-1">
-                      Xin chào, {firstName}
-                    </p>
-                    <h1 className="workspace-title">
-                      {user.fullName}
-                    </h1>
-                    <div className="mt-3 flex flex-col sm:flex-row sm:flex-wrap items-center sm:items-start gap-2 sm:gap-x-5 sm:gap-y-1.5 text-sm text-slate-600">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Mail className="w-4 h-4 text-slate-400 shrink-0" />
-                        <span className="truncate max-w-[18rem]">
-                          {user.email}
-                        </span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <Phone className="w-4 h-4 text-slate-400 shrink-0" />
-                        {user.phone ? (
-                          <span>{user.phone}</span>
-                        ) : (
-                          <span className="italic text-slate-400">
-                            Chưa cập nhật SĐT
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-row sm:flex-col gap-2 sm:items-end shrink-0">
-                    <button
-                      type="button"
-                      onClick={startEditProfile}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-white border border-slate-200 rounded-xl font-semibold text-sm text-slate-700 hover:bg-slate-50 hover:border-primary/40 hover:text-primary transition-colors shadow-sm"
-                    >
-                      <Pencil className="w-4 h-4" />
-                      Chỉnh sửa
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate?.("search")}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-white rounded-xl font-bold text-sm hover:bg-primary/90 transition-colors shadow-md shadow-primary/20"
-                    >
-                      <Calendar className="w-4 h-4" />
-                      Đặt lịch
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-col sm:flex-row gap-6">
-                  <div className="flex flex-col items-center gap-2 shrink-0">
-                    <AvatarPicker
-                      file={pendingAvatarFile}
-                      onChange={(f) => void handlePatientAvatarChange(f)}
-                      existingImageUrl={resolveApiAssetUrl(user.avatarUrl)}
-                      label="Ảnh đại diện"
-                      size="lg"
-                      disabled={avatarBusy || editBusy}
-                    />
-                    {avatarBusy ? (
-                      <p className="text-xs font-medium text-primary inline-flex items-center gap-1.5">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        Đang tải lên…
-                      </p>
-                    ) : null}
-                  </div>
-                  <div className="flex-1 min-w-0 space-y-4">
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1">
-                        Họ tên *
-                      </label>
-                      <input
-                        type="text"
-                        value={editForm.fullName}
-                        onChange={(e) =>
-                          setEditForm((f) => ({
-                            ...f,
-                            fullName: e.target.value,
-                          }))
-                        }
-                        className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-primary outline-none ${
-                          editFieldErrors.fullName
-                            ? "border-red-300"
-                            : "border-slate-200"
-                        }`}
-                        placeholder="Nguyễn Văn A"
-                        disabled={editBusy}
-                      />
-                      {editFieldErrors.fullName && (
-                        <p className="mt-1 text-xs text-red-600">
-                          {editFieldErrors.fullName}
-                        </p>
-                      )}
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1">
-                        Email
-                      </label>
-                      <input
-                        type="email"
-                        value={user.email}
-                        disabled
-                        className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-500 cursor-not-allowed"
-                      />
-                      <p className="mt-1 text-xs text-slate-400">
-                        Email là định danh đăng nhập, không thể thay đổi.
-                      </p>
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1">
-                        Số điện thoại *
-                      </label>
-                      <input
-                        type="tel"
-                        value={editForm.phone}
-                        onChange={(e) =>
-                          setEditForm((f) => ({ ...f, phone: e.target.value }))
-                        }
-                        className={`w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-primary outline-none ${
-                          editFieldErrors.phone
-                            ? "border-red-300"
-                            : "border-slate-200"
-                        }`}
-                        placeholder="0901234567"
-                        disabled={editBusy}
-                      />
-                      {editFieldErrors.phone && (
-                        <p className="mt-1 text-xs text-red-600">
-                          {editFieldErrors.phone}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="mt-2 rounded-2xl border border-slate-200 bg-slate-50/40 p-4">
-                      <div className="flex items-start justify-between gap-4">
-                        <div>
-                          <p className="text-sm font-bold text-slate-900">
-                            Đổi mật khẩu (tuỳ chọn)
-                          </p>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            Nếu không muốn đổi mật khẩu, hãy để trống các ô bên
-                            dưới.
-                          </p>
-                        </div>
-                      </div>
-                      <div className="grid sm:grid-cols-2 gap-3 mt-4">
-                        <div className="sm:col-span-2">
-                          <label className="block text-sm font-medium text-slate-700 mb-1">
-                            Mật khẩu hiện tại
-                          </label>
-                          <div className="relative">
-                            <input
-                              type={showCurrentPwd ? "text" : "password"}
-                              value={pwdForm.currentPassword}
-                              onChange={(e) =>
-                                setPwdForm((f) => ({
-                                  ...f,
-                                  currentPassword: e.target.value,
-                                }))
-                              }
-                              className={`w-full px-4 pr-12 py-2.5 border rounded-xl focus:ring-2 focus:ring-primary outline-none ${
-                                editFieldErrors.currentPassword
-                                  ? "border-red-300 bg-red-50/40"
-                                  : "border-slate-200"
-                              }`}
-                              placeholder="••••••••"
-                              disabled={editBusy}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowCurrentPwd((v) => !v)}
-                              disabled={editBusy}
-                              className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-500 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-                              aria-label={
-                                showCurrentPwd ? "Ẩn mật khẩu" : "Hiện mật khẩu"
-                              }
-                            >
-                              {showCurrentPwd ? (
-                                <EyeOff className="w-4 h-4" />
-                              ) : (
-                                <Eye className="w-4 h-4" />
-                              )}
-                            </button>
-                          </div>
-                          {editFieldErrors.currentPassword ? (
-                            <p className="mt-1 text-xs text-red-600">
-                              {editFieldErrors.currentPassword}
-                            </p>
-                          ) : null}
-                        </div>
-                        <div>
-                          <label className="block text-sm font-medium text-slate-700 mb-1">
-                            Mật khẩu mới
-                          </label>
-                          <div className="relative">
-                            <input
-                              type={showNewPwd ? "text" : "password"}
-                              value={pwdForm.password}
-                              onChange={(e) =>
-                                setPwdForm((f) => ({
-                                  ...f,
-                                  password: e.target.value,
-                                }))
-                              }
-                              className={`w-full px-4 pr-12 py-2.5 border rounded-xl focus:ring-2 focus:ring-primary outline-none ${
-                                editFieldErrors.password
-                                  ? "border-red-300 bg-red-50/40"
-                                  : "border-slate-200"
-                              }`}
-                              placeholder="Ít nhất 8 ký tự, có hoa/thường/số/ký tự đặc biệt"
-                              disabled={editBusy}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowNewPwd((v) => !v)}
-                              disabled={editBusy}
-                              className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-500 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-                              aria-label={
-                                showNewPwd ? "Ẩn mật khẩu" : "Hiện mật khẩu"
-                              }
-                            >
-                              {showNewPwd ? (
-                                <EyeOff className="w-4 h-4" />
-                              ) : (
-                                <Eye className="w-4 h-4" />
-                              )}
-                            </button>
-                          </div>
-                          {editFieldErrors.password ? (
-                            <p className="mt-1 text-xs text-red-600">
-                              {editFieldErrors.password}
-                            </p>
-                          ) : null}
-                        </div>
-                        <div>
-                          <label className="block text-sm font-medium text-slate-700 mb-1">
-                            Nhập lại mật khẩu mới
-                          </label>
-                          <div className="relative">
-                            <input
-                              type={showConfirmPwd ? "text" : "password"}
-                              value={pwdForm.confirmPassword}
-                              onChange={(e) =>
-                                setPwdForm((f) => ({
-                                  ...f,
-                                  confirmPassword: e.target.value,
-                                }))
-                              }
-                              className={`w-full px-4 pr-12 py-2.5 border rounded-xl focus:ring-2 focus:ring-primary outline-none ${
-                                editFieldErrors.confirmPassword
-                                  ? "border-red-300 bg-red-50/40"
-                                  : "border-slate-200"
-                              }`}
-                              placeholder="••••••••"
-                              disabled={editBusy}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowConfirmPwd((v) => !v)}
-                              disabled={editBusy}
-                              className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-500 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-                              aria-label={
-                                showConfirmPwd ? "Ẩn mật khẩu" : "Hiện mật khẩu"
-                              }
-                            >
-                              {showConfirmPwd ? (
-                                <EyeOff className="w-4 h-4" />
-                              ) : (
-                                <Eye className="w-4 h-4" />
-                              )}
-                            </button>
-                          </div>
-                          {editFieldErrors.confirmPassword ? (
-                            <p className="mt-1 text-xs text-red-600">
-                              {editFieldErrors.confirmPassword}
-                            </p>
-                          ) : null}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => void submitEditProfile()}
-                        disabled={editBusy}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-white rounded-xl font-semibold hover:bg-primary/90 disabled:opacity-60 disabled:cursor-not-allowed text-sm"
-                      >
-                        {editBusy ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Save className="w-4 h-4" />
-                        )}
-                        Lưu thay đổi
-                      </button>
-                      <button
-                        type="button"
-                        onClick={cancelEditProfile}
-                        disabled={editBusy}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl font-semibold hover:bg-slate-50 disabled:opacity-60 disabled:cursor-not-allowed text-sm"
-                      >
-                        <X className="w-4 h-4" />
-                        Huỷ
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
+          <section className="workspace-card flex flex-wrap items-center gap-4 p-4 sm:p-6">
+            <div className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-primary/10 text-primary">
+              {user.avatarUrl ? <img src={resolveApiAssetUrl(user.avatarUrl)} alt="" className="size-full object-cover" /> : <User size={23} aria-hidden />}
             </div>
+            <div className="min-w-0 flex-1">
+              <h1 className="workspace-title break-words">{user.fullName}</h1>
+              <p className="mt-1 break-all text-sm text-slate-600">{user.email}</p>
+            </div>
+            <button type="button" className="workspace-button workspace-button-primary" onClick={() => onNavigate("search")}>
+              <Calendar size={16} aria-hidden /> Đặt lịch
+            </button>
           </section>
         )}
 

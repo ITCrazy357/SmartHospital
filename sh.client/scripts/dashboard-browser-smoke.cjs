@@ -100,7 +100,7 @@ module.exports = async function dashboardBrowserSmoke(page) {
     check(await page.getByText('Đã bật', { exact: true }).count() === 0, 'failed refresh does not present a stale enabled label');
     check(await page.getByRole('button', { name: 'Tắt AI toàn phòng khám' }).count() === 0, 'global switch awaits verified status');
     state.fail = '';
-    await page.getByRole('button', { name: 'Tải lại quyền AI', exact: true }).click();
+    await page.getByRole('button', { name: 'Tải lại trạng thái', exact: true }).click();
     await page.getByText('Đã bật', { exact: true }).waitFor();
   });
   await run('shared account settings save, password failure, successful logout', async () => {

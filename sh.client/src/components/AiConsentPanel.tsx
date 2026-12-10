@@ -132,20 +132,12 @@ export function AiConsentPanel({ admin = false }: { admin?: boolean }) {
       {error && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+          className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
         >
           <span>
             {loadFailed ? "Chưa xác minh được trạng thái AI. " : ""}
             {error}
           </span>
-          <button
-            type="button"
-            className="workspace-button"
-            disabled={busy || loading}
-            onClick={() => setRefresh((r) => r + 1)}
-          >
-            Tải lại quyền AI
-          </button>
         </div>
       )}
       {notice && (
@@ -206,7 +198,7 @@ export function AiConsentPanel({ admin = false }: { admin?: boolean }) {
               aria-labelledby="ai-data-title"
             >
               <div className="flex items-center gap-3">
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-teal-50 text-primary">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
                   <Database size={20} aria-hidden />
                 </span>
                 <h2 id="ai-data-title" className="text-lg font-bold">
@@ -225,7 +217,7 @@ export function AiConsentPanel({ admin = false }: { admin?: boolean }) {
               aria-labelledby="ai-consent-title"
             >
               <div className="flex items-center gap-3">
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-teal-50 text-primary">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
                   <LockKeyhole size={20} aria-hidden />
                 </span>
                 <h2 id="ai-consent-title" className="text-lg font-bold">
