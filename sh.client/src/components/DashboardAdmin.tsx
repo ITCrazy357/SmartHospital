@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Building2,
+  CalendarDays,
   Stethoscope,
   Plus,
   Pencil,
@@ -53,7 +54,10 @@ import { adminPresetRange, parseDepositAmount, reportRangeError } from "./admin/
 import { BOOKING_POLICY_UPDATED_EVENT } from "../contexts/BookingPolicyContext";
 import { AdminAppointments } from "./admin/AdminAppointments";
 
+import { ScheduleManager } from "./ScheduleManager";
+
 type Tab =
+  | "schedules"
   | "departments"
   | "appointments"
   | "leave"
@@ -848,17 +852,19 @@ export const DashboardAdmin: React.FC = () => {
 
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <h1 className="text-2xl font-bold text-slate-900 mb-6">
-        Dashboard quản trị
-      </h1>
+    <div className="workspace-page">
+      <header>
+        <h1 className="workspace-title">Quản trị phòng khám</h1>
+        <p className="mt-2 text-sm text-slate-600">Quản lý chuyên khoa, lịch làm việc và vận hành.</p>
+      </header>
 
-      <div className="flex gap-1 border-b border-slate-200 mb-6 overflow-x-auto pb-px scrollbar-none">
+      <nav className="workspace-tabs sm:flex-wrap" aria-label="Chức năng quản trị">
         {(
           [
             { id: "departments", icon: Building2, label: "Quản lý khoa" },
             { id: "users", icon: Users, label: "Người dùng" },
             { id: "appointments", icon: Stethoscope, label: "Lịch hẹn" },
+            { id: "schedules", icon: CalendarDays, label: "Ca làm việc" },
             { id: "payments", icon: CreditCard, label: "Thanh toán" },
             { id: "stats", icon: BarChart3, label: "Báo cáo" },
             { id: "ads", icon: Megaphone, label: "Quảng cáo" },
@@ -870,18 +876,17 @@ export const DashboardAdmin: React.FC = () => {
           <button
             key={id}
             onClick={() => setTab(id)}
-            className={`flex items-center gap-1.5 px-3 py-2 text-sm font-medium whitespace-nowrap rounded-t-lg border-b-2 transition-colors shrink-0 ${
-              tab === id
-                ? "border-primary text-primary bg-primary/5"
-                : "border-transparent text-slate-500 hover:text-slate-700 hover:bg-slate-100"
-            }`}
+            className="workspace-tab sm:px-2.5"
+            type="button"
+            aria-pressed={tab === id}
           >
             <Icon className="w-4 h-4 shrink-0" />
             {label}
           </button>
         ))}
-      </div>
+      </nav>
 
+      {tab === "schedules" && <ScheduleManager />}
       {tab === "appointments" && <AdminAppointments />}
       {tab === "departments" && <AdminLoadError message={departmentsResource.error} retry={loadDepartments} />}
       {tab === "users" && <><AdminLoadError message={usersResource.error} retry={loadUsers} /><AdminLoadError message={departmentsResource.error} retry={loadDepartments} /></>}

@@ -589,13 +589,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const firstName = user?.fullName?.trim().split(/\s+/).pop() ?? "bạn";
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-gradient-to-b from-slate-50 via-white to-sky-50/30">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 lg:py-10 space-y-6">
+    <div className="">
+      <div className="workspace-page">
         <AdSlotSection placement="dashboard_user" aspect="6/1" />
         {/* HERO: Profile card */}
         {showPatientProfile && user && (
-          <section className="relative overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-            <div className="absolute inset-x-0 top-0 h-32 bg-gradient-to-br from-primary/15 via-sky-100/60 to-violet-100/40 pointer-events-none" />
+          <section className="relative overflow-hidden workspace-card">
+            <div className="absolute inset-x-0 top-0 h-32 bg-[#eaf4f5] pointer-events-none" />
             <div className="relative p-6 sm:p-8">
               {(avatarError || editError) && (
                 <div className="mb-5 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
@@ -611,7 +611,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       onChange={(f) => void handlePatientAvatarChange(f)}
                       existingImageUrl={resolveApiAssetUrl(user.avatarUrl)}
                       label="Ảnh đại diện"
-                      size="lg"
+                      size="md"
                       disabled={avatarBusy}
                     />
                     {avatarBusy ? (
@@ -626,7 +626,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     <p className="text-xs font-semibold text-primary uppercase tracking-wider mb-1">
                       Xin chào, {firstName}
                     </p>
-                    <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+                    <h1 className="workspace-title">
                       {user.fullName}
                     </h1>
                     <div className="mt-3 flex flex-col sm:flex-row sm:flex-wrap items-center sm:items-start gap-2 sm:gap-x-5 sm:gap-y-1.5 text-sm text-slate-600">
@@ -965,9 +965,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </section>
 
         {/* TABS */}
-        <section className="rounded-3xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+        <section className="workspace-card overflow-hidden">
           <div className="border-b border-slate-100 bg-slate-50/40 px-2 sm:px-4">
-            <nav className="flex gap-1 overflow-x-auto -mb-px" role="tablist">
+            <nav className="flex gap-1 overflow-x-auto py-1.5" role="tablist">
               <TabButton
                 icon={CalendarClock}
                 label="Lịch sắp tới gần đây"
@@ -1298,11 +1298,7 @@ const TabButton: React.FC<TabButtonProps> = ({
       role="tab"
       aria-selected={active}
       onClick={onClick}
-      className={`relative inline-flex items-center gap-2 px-4 sm:px-5 py-3 text-sm font-semibold whitespace-nowrap transition-colors border-b-2 ${
-        active
-          ? "text-primary border-primary"
-          : "text-slate-500 hover:text-slate-700 border-transparent hover:border-slate-200"
-      }`}
+      className="workspace-tab"
     >
       <Icon className="w-4 h-4" />
       <span>{label}</span>

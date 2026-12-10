@@ -23,9 +23,9 @@ type Props = {
   onUpdated: (user: ApiAuthUser) => void;
 };
 const inputClass =
-  "mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 disabled:bg-slate-50";
+  "workspace-control mt-1";
 const buttonClass =
-  "rounded-xl bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50";
+  "workspace-button workspace-button-primary";
 
 /** Separate saves: a failed avatar/password request cannot obscure a successful profile update. */
 export function AccountSettings({ user, onClose, onUpdated }: Props) {

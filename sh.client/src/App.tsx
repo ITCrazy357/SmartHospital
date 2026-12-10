@@ -37,7 +37,7 @@ const ClinicWorkspace = lazy(
   () => import("./components/clinic/ClinicWorkspace"),
 );
 import { BookingResult } from "./components/BookingResult";
-import { ScheduleManager } from "./components/ScheduleManager";
+import { WorkspaceShell } from "./components/WorkspaceShell";
 import { AiConsentPanel } from "./components/AiConsentPanel";
 import { DepartmentsList } from "./components/DepartmentsList";
 import { AuthModal } from "./components/AuthModal";
@@ -466,22 +466,10 @@ const App: React.FC = () => {
           />
         );
       case "dashboard-admin":
-        return (
-          <>
-            <ScheduleManager />
-            <DashboardAdmin key={user?.id ?? "guest"} />
-          </>
-        );
+        return <DashboardAdmin key={user?.id ?? "guest"} />;
       case "dashboard-ai":
         return user ? (
-          <div className="mx-auto w-full max-w-4xl px-4 py-6">
-            <h1 className="text-2xl font-bold">Quyền sử dụng AI và dữ liệu</h1>
-            <p className="mt-2 text-sm text-slate-600">
-              Xem phạm vi xử lý dữ liệu, cấp hoặc thu hồi đồng ý của bạn. Bạn
-              vẫn dùng được các chức năng khám khi AI tắt hoặc khi không đồng ý.
-            </p>
-            <AiConsentPanel key={user.id} admin={user.role === "admin"} />
-          </div>
+          <AiConsentPanel key={user.id} admin={user.role === "admin"} />
         ) : null;
       case "reset-password":
         return (
@@ -503,77 +491,57 @@ const App: React.FC = () => {
     }
   };
 
-  return (
-    <div className="min-h-screen flex flex-col">
-      <Header
-        onNavigate={handleNavigate}
-        onNavigateToSearch={handleNavigateToSearch}
-        user={user}
-        onOpenAuth={(tab) => {
-          setAuthModalTab(tab);
-          setAuthModalOpen(true);
-        }}
-        onLogout={() => setLogoutConfirmOpen(true)}
-      />
-      {user && (
-        <nav
-          className="max-w-7xl mx-auto w-full flex flex-wrap gap-3 px-4 py-3"
-          aria-label="Nghiệp vụ phòng khám"
+  const content = (
+    <AnimatePresence mode="wait">
+      <motion.div
+        key={view}
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -6 }}
+        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+        className="w-full"
+      >
+        <Suspense
+          fallback={
+            <p className="p-8 text-center" role="status">
+              Đang tải…
+            </p>
+          }
         >
-          <button
-            className={`rounded-lg border px-3 py-2 ${view === defaultDashboardViewForUser(user) ? "bg-primary text-white" : ""}`}
-            aria-current={
-              view === defaultDashboardViewForUser(user) ? "page" : undefined
-            }
-            onClick={() => handleNavigate(defaultDashboardViewForUser(user))}
-          >
-            Khu vực của tôi
-          </button>
-          <button
-            className={`rounded-lg border px-3 py-2 ${view === "dashboard-clinic" ? "bg-primary text-white" : ""}`}
-            aria-current={view === "dashboard-clinic" ? "page" : undefined}
-            onClick={() => handleNavigate("dashboard-clinic")}
-          >
-            Phòng khám · Tiếp đón · Hồ sơ · Thu ngân
-          </button>
-          <button
-            className="rounded-lg border px-3 py-2"
-            onClick={() => setAccountSettingsOpen(true)}
-          >
-            Tài khoản của tôi
-          </button>
-          <button
-            className={`rounded-lg border px-3 py-2 ${view === "dashboard-ai" ? "bg-primary text-white" : ""}`}
-            aria-current={view === "dashboard-ai" ? "page" : undefined}
-            onClick={() => handleNavigate("dashboard-ai")}
-          >
-            Quyền sử dụng AI và dữ liệu
-          </button>
-        </nav>
+          {renderView()}
+        </Suspense>
+      </motion.div>
+    </AnimatePresence>
+  );
+  const inWorkspace = user && isDashboardView(view);
+  return (
+    <div className={`min-h-screen flex flex-col ${inWorkspace ? "workspace-theme" : ""}`}>
+      {inWorkspace ? (
+        <WorkspaceShell
+          user={user}
+          view={view}
+          onNavigate={handleNavigate}
+          onAccount={() => setAccountSettingsOpen(true)}
+          onLogout={() => setLogoutConfirmOpen(true)}
+        >
+          {content}
+        </WorkspaceShell>
+      ) : (
+        <>
+          <Header
+            onNavigate={handleNavigate}
+            onNavigateToSearch={handleNavigateToSearch}
+            user={user}
+            onOpenAuth={(tab) => {
+              setAuthModalTab(tab);
+              setAuthModalOpen(true);
+            }}
+            onLogout={() => setLogoutConfirmOpen(true)}
+          />
+          <main className="flex-grow pb-20 md:pb-0">{content}</main>
+          <Footer />
+        </>
       )}
-      <main className="flex-grow pb-20 md:pb-0">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={view}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-            className="w-full"
-          >
-            <Suspense
-              fallback={
-                <p className="p-8 text-center" role="status">
-                  Đang tải…
-                </p>
-              }
-            >
-              {renderView()}
-            </Suspense>
-          </motion.div>
-        </AnimatePresence>
-      </main>
-      <Footer />
       {user && accountSettingsOpen && (
         <AccountSettings
           key={user.id}

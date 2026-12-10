@@ -723,12 +723,12 @@ export const DashboardDoctor: React.FC<{ onOpenClinic?: () => void }> = ({
 
   // ============ Render ============
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-gradient-to-br from-slate-100/80 via-white to-sky-50/40">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 lg:py-10">
+    <div className="">
+      <div className="workspace-page">
         <header className="mb-6 lg:mb-8">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+              <h1 className="workspace-title">
                 Bảng điều khiển bác sĩ
               </h1>
               <p className="mt-1 text-sm text-slate-600 max-w-xl">
@@ -739,7 +739,7 @@ export const DashboardDoctor: React.FC<{ onOpenClinic?: () => void }> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                className="rounded-xl border bg-white px-3 py-2 text-sm font-semibold"
+                className="workspace-button"
                 onClick={refreshAll}
               >
                 Tải lại dữ liệu
@@ -747,7 +747,7 @@ export const DashboardDoctor: React.FC<{ onOpenClinic?: () => void }> = ({
               {onOpenClinic && (
                 <button
                   type="button"
-                  className="rounded-xl bg-primary px-3 py-2 text-sm font-semibold text-white"
+                  className="workspace-button workspace-button-primary"
                   onClick={onOpenClinic}
                 >
                   Mở phòng khám
@@ -784,10 +784,10 @@ export const DashboardDoctor: React.FC<{ onOpenClinic?: () => void }> = ({
             </div>
           ))}
 
-        <div className="rounded-3xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+        <div className="workspace-card overflow-hidden">
           <div className="border-b border-slate-100 bg-slate-50/40 px-2 sm:px-4">
             <nav
-              className="flex gap-1 overflow-x-auto -mb-px"
+              className="flex gap-1 overflow-x-auto py-1.5"
               role="tablist"
               aria-label="Khu vực dashboard"
             >
@@ -1167,11 +1167,7 @@ const DocTabButton: React.FC<DocTabButtonProps> = ({
     role="tab"
     aria-selected={active}
     onClick={onClick}
-    className={`relative inline-flex items-center gap-2 px-4 sm:px-5 py-3 text-sm font-semibold whitespace-nowrap transition-colors border-b-2 ${
-      active
-        ? "text-primary border-primary"
-        : "text-slate-500 hover:text-slate-700 border-transparent hover:border-slate-200"
-    }`}
+    className="workspace-tab"
   >
     <Icon className="w-4 h-4" />
     <span>{label}</span>

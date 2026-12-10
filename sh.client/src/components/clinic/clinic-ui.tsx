@@ -1,12 +1,8 @@
 import React from "react";
-export const inputClass =
-  "w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-primary disabled:bg-slate-100";
-export const buttonClass =
-  "rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed";
-export const secondaryClass =
-  "rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50";
-export const dangerClass =
-  "rounded-xl border border-red-300 bg-red-50 px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-50";
+export const inputClass = "workspace-control";
+export const buttonClass = "workspace-button workspace-button-primary";
+export const secondaryClass = "workspace-button";
+export const dangerClass = "workspace-button workspace-button-danger";
 export function Field({
   label,
   children,

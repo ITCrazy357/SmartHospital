@@ -2,26 +2,122 @@
 
 @theme {
   --font-sans: "Public Sans", ui-sans-serif, system-ui, sans-serif;
-  --color-primary: #2A7DE1;
-  --color-secondary: #3DBE8B;
+  --color-primary: #2a7de1;
+  --color-secondary: #3dbe8b;
   --color-background-light: #f8fafb;
   --color-background-dark: #111a21;
-  
+
   --animate-spin-slow: spin 3s linear infinite;
   --animate-bounce-slow: bounce-slow 3s ease-in-out infinite;
 }
 
 @keyframes bounce-slow {
-  0%, 100% { transform: translateY(-5%); }
-  50% { transform: translateY(0); }
+  0%,
+  100% {
+    transform: translateY(-5%);
+  }
+  50% {
+    transform: translateY(0);
+  }
 }
 
 @keyframes shimmer {
-  100% { transform: translateX(200%); }
+  100% {
+    transform: translateX(200%);
+  }
 }
 
 @layer base {
   body {
     @apply bg-background-light text-slate-900 font-sans;
+  }
+}
+
+@layer components {
+  .workspace-theme {
+    --color-primary: #145b66;
+    --workspace-line: #dce5ec;
+    --workspace-shadow:
+      0 1px 2px rgb(15 32 53 / 4%), 0 10px 30px rgb(15 32 53 / 4%);
+  }
+  .workspace-shell {
+    @apply min-h-screen bg-[#f4f7fa] lg:grid lg:grid-cols-[14rem_minmax(0,1fr)];
+  }
+  .workspace-sidebar {
+    @apply flex flex-col gap-4 bg-[#102638] px-4 py-4 text-slate-200 lg:sticky lg:top-0 lg:h-dvh lg:gap-9 lg:px-3 lg:py-6;
+  }
+  .workspace-brand {
+    @apply flex min-h-10 items-center gap-2.5 px-1 text-base font-bold tracking-tight text-white lg:px-2;
+  }
+  .workspace-brand-icon {
+    @apply grid size-9 shrink-0 place-items-center rounded-xl bg-[#245465] text-teal-100;
+  }
+  .workspace-links {
+    @apply grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap lg:flex-col;
+  }
+  .workspace-link {
+    @apply flex min-h-10 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white sm:text-sm;
+  }
+  .workspace-link[aria-current="page"] {
+    @apply bg-[#234658] font-semibold text-white ring-1 ring-inset ring-white/10;
+  }
+  .workspace-identity {
+    @apply mt-auto hidden items-center gap-2 border-t border-white/10 pt-4 lg:flex;
+  }
+  .workspace-avatar {
+    @apply grid size-9 shrink-0 place-items-center rounded-full bg-white/10 text-sm font-semibold text-white;
+  }
+  .workspace-main {
+    @apply min-w-0;
+  }
+  .workspace-page {
+    @apply mx-auto w-full max-w-[82rem] min-w-0 space-y-5 px-4 py-6 sm:px-6 lg:px-8 lg:py-8;
+  }
+  .workspace-title {
+    @apply text-[1.7rem] leading-tight font-bold tracking-tight text-[#142b3d] sm:text-[2rem];
+  }
+  .workspace-card {
+    @apply min-w-0 rounded-2xl border bg-white;
+    border-color: var(--workspace-line, #dce5ec);
+    box-shadow: var(--workspace-shadow, 0 1px 2px rgb(15 32 53 / 4%));
+  }
+  .workspace-tabs {
+    @apply flex gap-1 overflow-x-auto rounded-xl border bg-white p-1.5;
+    border-color: var(--workspace-line, #dce5ec);
+  }
+  .workspace-tab {
+    @apply inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900;
+  }
+  .workspace-tab[aria-current="page"],
+  .workspace-tab[aria-pressed="true"],
+  .workspace-tab[aria-selected="true"] {
+    @apply bg-[#e8f3f4] font-semibold text-[#145b66];
+  }
+  .workspace-control {
+    @apply min-h-10 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 transition-colors focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15 disabled:bg-slate-100;
+  }
+  .workspace-button {
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .workspace-button-primary {
+    @apply border-transparent bg-primary text-white hover:bg-primary/90;
+  }
+  .workspace-button-danger {
+    @apply border-red-200 text-red-700 hover:bg-red-50;
+  }
+  .workspace-theme
+    :is(button, a, summary, input[type="checkbox"]):focus-visible {
+    outline: 2px solid #21868d;
+    outline-offset: 3px;
+  }
+  .workspace-theme input[type="checkbox"] {
+    accent-color: #145b66;
+  }
+}
+
+@layer base {
+  /* Tailwind 4 leaves bare borders at currentColor. Keep legacy surfaces in the same palette. */
+  .workspace-theme :where(.border, .border-t, .border-b) {
+    border-color: var(--workspace-line);
   }
 }

@@ -100,10 +100,10 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
   }, [tab, day, status, refresh]);
   const refreshAll = () => setRefresh((r) => r + 1);
   return (
-    <div className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
+    <div className="workspace-page">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Phòng khám</h1>
+          <h1 className="workspace-title">Phòng khám</h1>
           <p className="mt-1 text-sm text-slate-600">
             {user.fullName} ·{" "}
             {{
@@ -124,7 +124,7 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
         </button>
       </header>
       <nav
-        className="flex gap-2 overflow-x-auto pb-2"
+        className="workspace-tabs"
         aria-label="Nghiệp vụ phòng khám"
       >
         {tabs
@@ -133,7 +133,9 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
             <button
               key={t.id}
               disabled={Boolean(importingId)}
-              className={`shrink-0 ${tab === t.id ? buttonClass : secondaryClass}`}
+              className="workspace-tab"
+              type="button"
+              aria-pressed={tab === t.id}
               onClick={() => {
                 setTab(t.id);
                 setSelected(null);
@@ -151,7 +153,7 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
         </button>
       )}
       {["queue", "online"].includes(tab) && (
-        <div className="flex flex-wrap items-end gap-3">
+        <div className="workspace-card flex flex-wrap items-end gap-3 p-4">
           <Field label="Ngày khám (giờ Việt Nam)">
             <input
               type="date"
@@ -210,7 +212,7 @@ export default function ClinicWorkspace({ user, onBookWaitlist }: Props) {
               visits.map((v) => (
                 <article
                   key={v.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4"
+                  className="workspace-card flex flex-wrap items-center justify-between gap-3 p-4"
                 >
                   <div>
                     <strong>{v.patient_name}</strong>
