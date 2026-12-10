@@ -1,5 +1,18 @@
-import React, { useState } from "react";
-import { clinicApi, type ClinicDetail } from "../../api/clinic";
+import React, { useRef, useState } from "react";
+import {
+  clinicApi,
+  type ClinicDetail,
+  type ClinicEncounter,
+} from "../../api/clinic";
+import { ApiRequestError } from "../../api/client";
+import { clinicDate } from "../../utils/doctor-workflow";
+import {
+  encounterEditable,
+  encounterForm,
+  encounterPayload,
+  VITAL_FIELDS,
+  vitalDescription,
+} from "./encounter-workflow";
 import {
   buttonClass,
   dateVN,
@@ -16,36 +29,62 @@ export function ClinicEncounterPanel({
   detail,
   role,
   onSaved,
+  onReload,
+  onBusyChange,
 }: {
   detail: ClinicDetail;
   role: string;
   onSaved: () => void;
+  onReload?: () => void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
-  const record = detail.encounter ?? detail.legacyMedicalRecord;
-  const [symptoms, setSymptoms] = useState(
-    record?.symptoms ?? detail.visit.symptoms ?? "",
-  );
-  const [diagnosis, setDiagnosis] = useState(record?.diagnosis ?? "");
-  const [treatment, setTreatment] = useState(record?.treatment ?? "");
-  const [notes, setNotes] = useState(record?.notes ?? "");
-  const [followUp, setFollowUp] = useState(
-    detail.encounter?.follow_up_date?.slice(0, 10) ?? "",
-  );
-  const [measurements, setMeasurements] = useState<Record<string, string>>(
-    Object.fromEntries(
-      Object.entries(detail.encounter?.vitals ?? {}).map(([k, v]) => [
-        k,
-        String(v),
-      ]),
-    ),
-  );
-  const [reason, setReason] = useState("");
+  const [form, setForm] = useState(() => encounterForm(detail));
+  const {
+    symptoms,
+    diagnosis,
+    treatment,
+    notes,
+    followUp,
+    measurements,
+    reason,
+  } = form;
+  const field =
+    (
+      name:
+        | "symptoms"
+        | "diagnosis"
+        | "treatment"
+        | "notes"
+        | "followUp"
+        | "reason",
+    ) =>
+    (value: string) =>
+      setForm((current) => ({ ...current, [name]: value }));
+  const setSymptoms = field("symptoms"),
+    setDiagnosis = field("diagnosis"),
+    setTreatment = field("treatment"),
+    setNotes = field("notes"),
+    setFollowUp = field("followUp"),
+    setReason = field("reason");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [awaitingRefresh, setAwaitingRefresh] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canEdit =
-    ["doctor", "admin"].includes(role) &&
-    ["in_consultation", "completed"].includes(detail.visit.status);
+  const canEdit = encounterEditable(role, detail.visit.status);
+  const locked = busy || awaitingRefresh;
   const save = async (finalize: boolean) => {
+    if (busyRef.current || awaitingRefresh || !canEdit) return;
+    setError(null);
+    setConflict(false);
+    let payload: ReturnType<typeof encounterPayload>;
+    try {
+      payload = encounterPayload(detail, form, finalize, role);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Kiểm tra nội dung hồ sơ.");
+      return;
+    }
     if (
       finalize &&
       !window.confirm(
@@ -54,36 +93,53 @@ export function ClinicEncounterPanel({
     )
       return;
     setBusy(true);
-    setError(null);
+    busyRef.current = true;
+    onBusyChange?.(true);
     try {
-      await clinicApi.encounter(detail.visit.id, {
-        symptoms,
-        diagnosis,
-        treatment,
-        notes,
-        followUpDate: followUp || null,
-        reason,
-        finalize,
-        version: detail.encounter?.version ?? 0,
-        medicalRecordVersion: detail.medicalRecordVersion,
-        vitals: Object.fromEntries(
-          Object.entries(measurements)
-            .filter(([, v]) => v !== "")
-            .map(([k, v]) => [k, Number(v)]),
-        ),
-      });
+      const saved = await clinicApi.encounter(detail.visit.id, payload);
+      setSavedMessage(
+        `Đã lưu ${finalize ? "hồ sơ xác nhận" : "bản nháp"}, phiên bản ${saved.version}. Đang tải dữ liệu mới.`,
+      );
+      setAwaitingRefresh(true);
+      setReason("");
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Không lưu được hồ sơ");
+      setConflict(e instanceof ApiRequestError && e.statusCode === 409);
     } finally {
+      busyRef.current = false;
       setBusy(false);
+      onBusyChange?.(false);
     }
   };
   return (
     <div className="space-y-4">
       <ErrorMessage message={error} />
+      {savedMessage && (
+        <p
+          role="status"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900"
+        >
+          {savedMessage}
+        </p>
+      )}
+      {(awaitingRefresh || conflict) && (
+        <button
+          type="button"
+          className={secondaryClass}
+          disabled={busy}
+          onClick={() => (onReload ?? onSaved)()}
+        >
+          {awaitingRefresh
+            ? "Thử tải lại hồ sơ đã lưu"
+            : "Bỏ nội dung chưa lưu và tải lại hồ sơ"}
+        </button>
+      )}
       {canEdit ? (
-        <section className="space-y-4 rounded-2xl border border-slate-200 p-4">
+        <fieldset
+          disabled={locked}
+          className="space-y-4 rounded-2xl border border-slate-200 p-4"
+        >
           <h3 className="font-bold">
             Hồ sơ khám —{" "}
             {detail.encounter
@@ -91,25 +147,25 @@ export function ClinicEncounterPanel({
               : "Chưa có bản nháp"}
           </h3>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {[
-              ["temperature", "Nhiệt độ (°C)", "0.1"],
-              ["heartRate", "Mạch (lần/phút)", "1"],
-              ["systolic", "Huyết áp tâm thu (mmHg)", "1"],
-              ["diastolic", "Huyết áp tâm trương (mmHg)", "1"],
-              ["weight", "Cân nặng (kg)", "0.1"],
-              ["height", "Chiều cao (cm)", "0.1"],
-              ["oxygen", "SpO₂ (%)", "0.1"],
-            ].map(([key, label, step]) => (
-              <Field key={key} label={label}>
+            {VITAL_FIELDS.map(({ key, label, unit, step, min, max }) => (
+              <Field key={key} label={`${label} (${unit})`}>
                 <input
                   type="number"
                   step={step}
+                  min={min}
+                  max={max}
                   className={inputClass}
                   value={measurements[key] ?? ""}
                   onChange={(e) =>
-                    setMeasurements((m) => ({ ...m, [key]: e.target.value }))
+                    setForm((current) => ({
+                      ...current,
+                      measurements: {
+                        ...current.measurements,
+                        [key]: e.target.value,
+                      },
+                    }))
                   }
-                  disabled={busy}
+                  disabled={locked}
                 />
               </Field>
             ))}
@@ -136,17 +192,18 @@ export function ClinicEncounterPanel({
                 className={inputClass}
                 value={value}
                 onChange={(e) => setter(e.target.value)}
-                disabled={busy}
+                disabled={locked}
               />
             </Field>
           ))}
           <Field label="Ngày tái khám (do bác sĩ xác nhận)">
             <input
               type="date"
+              min={clinicDate()}
               className={inputClass}
               value={followUp}
               onChange={(e) => setFollowUp(e.target.value)}
-              disabled={busy}
+              disabled={locked}
             />
           </Field>
           <Field label="Lý do lưu / chỉnh sửa">
@@ -156,14 +213,14 @@ export function ClinicEncounterPanel({
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder="Ví dụ: kết quả khám ban đầu, bổ sung kết quả..."
-              disabled={busy}
+              disabled={locked}
             />
           </Field>
           <div className="flex flex-wrap gap-2">
             {detail.encounter?.status !== "final" && (
               <button
                 className={secondaryClass}
-                disabled={busy || !reason.trim()}
+                disabled={locked || !reason.trim()}
                 onClick={() => void save(false)}
               >
                 Lưu bản nháp
@@ -171,7 +228,7 @@ export function ClinicEncounterPanel({
             )}
             <button
               className={buttonClass}
-              disabled={busy || !reason.trim() || !diagnosis.trim()}
+              disabled={locked || !reason.trim() || !diagnosis.trim()}
               onClick={() => void save(true)}
             >
               {busy
@@ -181,8 +238,24 @@ export function ClinicEncounterPanel({
                   : "Xác nhận và hoàn tất ca"}
             </button>
           </div>
-        </section>
+        </fieldset>
+      ) : !detail.encounter && !detail.legacyMedicalRecord ? (
+        <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
+          {["doctor", "admin"].includes(role)
+            ? "Bắt đầu khám để nhập hồ sơ. Ca chưa có kết quả được xác nhận."
+            : "Chưa có kết quả khám được bác sĩ xác nhận."}
+        </p>
       ) : null}
+      {!detail.encounter && detail.legacyMedicalRecord && (
+        <section className="rounded-2xl border border-slate-200 p-4 space-y-3">
+          <h3 className="font-bold">Kết quả khám đã lưu</h3>
+          <p className="text-xs text-slate-500">
+            Hồ sơ khám liên kết, phiên bản {detail.medicalRecordVersion}. Chưa
+            có phiếu kết quả cấu trúc.
+          </p>
+          <EncounterContents record={detail.legacyMedicalRecord} />
+        </section>
+      )}
       {detail.encounter?.status === "final" && (
         <>
           <button
@@ -219,7 +292,7 @@ export function ClinicEncounterPanel({
             <p>
               <strong>Chỉ số khám:</strong>{" "}
               {Object.entries(detail.encounter.vitals)
-                .map(([k, v]) => `${k}: ${v}`)
+                .map(([k, v]) => vitalDescription(k, v))
                 .join(" · ") || "Chưa ghi nhận"}
             </p>
             {detail.encounter.follow_up_date && (
@@ -254,17 +327,55 @@ export function ClinicEncounterPanel({
                   {dateVN(r.created_at)}
                 </summary>
                 <p>Lý do: {r.reason}</p>
-                <p className="whitespace-pre-wrap">
-                  Chẩn đoán: {r.snapshot.diagnosis || "—"}
-                  <br />
-                  Điều trị: {r.snapshot.treatment || "—"}
-                  <br />
-                  Ghi chú: {r.snapshot.notes || "—"}
-                </p>
+                <p>Trạng thái: {labelStatus(r.snapshot.status)}</p>
+                <EncounterContents record={r.snapshot} />
               </details>
             ))}
           </div>
         </details>
+      )}
+    </div>
+  );
+}
+
+function EncounterContents({
+  record,
+}: {
+  record: Pick<
+    ClinicEncounter,
+    "symptoms" | "diagnosis" | "treatment" | "notes"
+  > &
+    Partial<Pick<ClinicEncounter, "vitals" | "follow_up_date">>;
+}) {
+  return (
+    <div className="space-y-2 text-sm">
+      {(
+        [
+          ["Triệu chứng", record.symptoms],
+          ["Chẩn đoán", record.diagnosis],
+          ["Điều trị / hướng dẫn", record.treatment],
+          ["Ghi chú", record.notes],
+        ] as const
+      ).map(([label, value]) => (
+        <p key={label} className="whitespace-pre-wrap">
+          <strong>{label}:</strong> {value || "Chưa ghi nhận"}
+        </p>
+      ))}
+      {record.vitals && (
+        <p>
+          <strong>Chỉ số khám:</strong>{" "}
+          {Object.entries(record.vitals)
+            .map(([key, value]) => vitalDescription(key, value))
+            .join(" · ") || "Chưa ghi nhận"}
+        </p>
+      )}
+      {record.follow_up_date && (
+        <p>
+          <strong>Tái khám:</strong>{" "}
+          {new Date(record.follow_up_date).toLocaleDateString("vi-VN", {
+            timeZone: "Asia/Ho_Chi_Minh",
+          })}
+        </p>
       )}
     </div>
   );
