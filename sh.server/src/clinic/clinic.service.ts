@@ -498,7 +498,7 @@ export class ClinicService {
   }
 
   async waitlist(actor: ClinicActor) {
-    return this.db.query(`SELECT w.*,p.full_name AS patient_name,p.patient_code,d.full_name AS doctor_name,s.slot_time
+    return this.db.query(`SELECT w.*,p.full_name AS patient_name,p.patient_code,p.user_id AS patient_user_id,d.full_name AS doctor_name,s.slot_time
       FROM clinic_waitlist w JOIN clinic_patients p ON p.id=w.patient_id JOIN users d ON d.id=w.doctor_id
       LEFT JOIN appointment_slots s ON s.id=w.offered_slot_id WHERE
       $1::text IN ('admin','receptionist') OR ($1='doctor' AND w.doctor_id=$2) OR
