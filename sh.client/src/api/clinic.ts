@@ -1,40 +1,13 @@
-import {
-  ApiRequestError,
-  AUTH_CLEARED_EVENT,
-  clearStoredAuth,
-  getStoredToken,
-} from "./client";
-
-const BASE = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
+import { request as apiRequest } from "./client";
 async function request<T>(
   path: string,
   body?: unknown,
   method = "GET",
 ): Promise<T> {
-  const token = getStoredToken();
-  const response = await fetch(`${BASE}/clinic${path}`, {
+  return apiRequest<T>(`/clinic${path}`, {
     method,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
-  const json = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    if (response.status === 401) {
-      clearStoredAuth();
-      window.dispatchEvent(new CustomEvent(AUTH_CLEARED_EVENT));
-    }
-    const message =
-      typeof json.message === "string"
-        ? json.message
-        : Array.isArray(json.message)
-          ? json.message.join("; ")
-          : "Không thực hiện được thao tác";
-    throw new ApiRequestError(message, { statusCode: response.status });
-  }
-  return json as T;
 }
 export interface ClinicPatient {
   id: string;
@@ -153,6 +126,7 @@ export interface ClinicOnlineAppointment {
 export interface ClinicWaitlist {
   id: string;
   patient_id: string;
+  patient_user_id?: string | null;
   doctor_id: string;
   patient_name: string;
   patient_code: string;

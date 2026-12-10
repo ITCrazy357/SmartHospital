@@ -1,4 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
+const API_BASE = import.meta.env?.VITE_API_URL ?? "http://localhost:3000";
 
 /** URL đầy đủ cho ảnh tĩnh API (vd: `/upload/xxx.jpg` → gốc API). */
 export function resolveApiAssetUrl(
@@ -59,18 +59,17 @@ export async function request<T>(
   options?: RequestInit,
 ): Promise<T> {
   const token = getStoredToken();
-  const headers: HeadersInit = {
-    "Content-Type": "application/json",
-    ...options?.headers,
-  };
-  if (token)
-    (headers as Record<string, string>)["Authorization"] = `Bearer ${token}`;
+  const headers = new Headers(options?.headers);
+  // Let the browser attach its multipart boundary for file uploads.
+  if (!(options?.body instanceof FormData) && !headers.has("Content-Type"))
+    headers.set("Content-Type", "application/json");
+  if (token) headers.set("Authorization", `Bearer ${token}`);
 
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   if (!res.ok) {
     const text = await res.text();
     // Token hết hạn / không hợp lệ — xoá session + báo App.tsx đẩy về home, không để dashboard sót state.
-    if (res.status === 401 && getStoredToken()) {
+    if (res.status === 401 && token && getStoredToken() === token) {
       clearStoredAuth();
       try {
         window.dispatchEvent(new CustomEvent(AUTH_CLEARED_EVENT));
@@ -198,23 +197,31 @@ export const api = {
   updateMyAvatar: async (avatarFile: File) => {
     const fd = new FormData();
     fd.append("avatar", avatarFile);
-    const token = getStoredToken();
-    const headers: HeadersInit = {};
-    if (token)
-      (headers as Record<string, string>)["Authorization"] = `Bearer ${token}`;
-    const res = await fetch(`${API_BASE}/auth/me/avatar`, {
+    return request<{ user: ApiAuthUser }>("/auth/me/avatar", {
       method: "PATCH",
-      headers,
       body: fd,
     });
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(text || `HTTP ${res.status}`);
-    }
-    return res.json() as Promise<{ user: ApiAuthUser }>;
   },
 
   // Admin
+  getAdminAppointments: (filters: {
+    from: string;
+    to: string;
+    status?: string;
+    q?: string;
+    page?: number;
+  }) => {
+    const query = new URLSearchParams({ from: filters.from, to: filters.to });
+    if (filters.status) query.set("status", filters.status);
+    if (filters.q) query.set("q", filters.q);
+    if (filters.page) query.set("page", String(filters.page));
+    return request<{
+      items: ApiAdminAppointment[];
+      total: number;
+      page: number;
+      pageSize: number;
+    }>(`/admin/appointments?${query}`);
+  },
   getAdminUsers: (role?: UserRole) => {
     const q = role ? `?role=${role}` : "";
     return request<ApiAuthUser[]>(`/admin/users${q}`);
@@ -330,20 +337,12 @@ export const api = {
 
     const token = getStoredToken();
     if (!token) throw new Error("Chưa đăng nhập admin.");
-    const url = options?.id
-      ? `${API_BASE}/admin/ads/${options.id}`
-      : `${API_BASE}/admin/ads`;
+    const path = options?.id ? `/admin/ads/${options.id}` : "/admin/ads";
     const method = options?.id ? "PATCH" : "POST";
-    const res = await fetch(url, {
+    return request<ApiAdminAd>(path, {
       method,
-      headers: { Authorization: `Bearer ${token}` },
       body: fd,
     });
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(text || `HTTP ${res.status}`);
-    }
-    return res.json() as Promise<ApiAdminAd>;
   },
 
   patchAdminAdStatus: (id: string, status: AdStatus) =>
@@ -413,22 +412,10 @@ export const api = {
         "Chưa có phiên đăng nhập. Vui lòng đăng nhập bằng tài khoản quản trị (admin) rồi thử lại.",
       );
     }
-    const headers: HeadersInit = { Authorization: `Bearer ${token}` };
-    const res = await fetch(`${API_BASE}/admin/doctors/${doctorId}`, {
+    return request<{ user: ApiAuthUser }>(`/admin/doctors/${doctorId}`, {
       method: "PATCH",
-      headers,
       body: fd,
     });
-    if (!res.ok) {
-      const text = await res.text();
-      if (res.status === 401) {
-        throw new Error(
-          "Phiên đăng nhập hết hạn hoặc token không hợp lệ. Hãy đăng nhập lại bằng tài khoản admin.",
-        );
-      }
-      throw new Error(text || `HTTP ${res.status}`);
-    }
-    return res.json() as Promise<{ user: ApiAuthUser }>;
   },
 
   setDoctorPassword: (
@@ -467,25 +454,10 @@ export const api = {
         "Chưa có phiên đăng nhập. Vui lòng đăng nhập bằng tài khoản quản trị (admin) rồi thử lại.",
       );
     }
-    const headers: HeadersInit = {
-      Authorization: `Bearer ${token}`,
-    };
-
-    const res = await fetch(`${API_BASE}/admin/doctors`, {
+    return request<{ user: ApiAuthUser }>("/admin/doctors", {
       method: "POST",
-      headers,
       body: fd,
     });
-    if (!res.ok) {
-      const text = await res.text();
-      if (res.status === 401) {
-        throw new Error(
-          "Phiên đăng nhập hết hạn hoặc token không hợp lệ. Hãy đăng xuất, đăng nhập lại bằng tài khoản admin (hoặc kiểm tra VITE_API_URL trùng với server bạn đã đăng nhập).",
-        );
-      }
-      throw new Error(text || `HTTP ${res.status}`);
-    }
-    return res.json() as Promise<{ user: ApiAuthUser }>;
   },
 
   createDepartment: (body: { name: string; description?: string | null }) =>
@@ -1161,6 +1133,23 @@ export interface ApiAdminPaymentRow {
   patient: { id: string; fullName: string; email: string };
   doctor: { id: string; fullName: string };
   slotTime: string | null;
+}
+
+export interface ApiAdminAppointment {
+  id: string;
+  status: string;
+  createdAt: string;
+  slotTime: string | null;
+  depositAmount: number | null;
+  cancelReason: string | null;
+  patient: {
+    id: string;
+    fullName: string;
+    email: string;
+    phone: string | null;
+  };
+  doctor: { id: string; fullName: string };
+  visitStatus: string | null;
 }
 
 /** GET /medical-records/me/stats — thống kê bệnh án của bác sĩ */

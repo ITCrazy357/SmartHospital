@@ -9,7 +9,7 @@
                     "preview":  "vite preview",
                     "clean":  "rm -rf dist",
                     "lint":  "tsc --noEmit",
-                    "test":  "node --test scripts/*.test.mjs && tsx --test src/utils/workflows.test.ts",
+                    "test":  "node scripts/test.mjs",
                     "build:deploy":  "node scripts/build.mjs --deployment"
                 },
     "dependencies":  {
