@@ -82,10 +82,26 @@ module.exports = async function dashboardBrowserSmoke(page) {
       check(await enable.isDisabled(), 'personal consent does not approve global activation');
       await page.getByLabel(/Tôi xác nhận cơ sở đã duyệt/).check(); await enable.click();
       await page.getByRole('button', { name: 'Tắt AI toàn phòng khám' }).waitFor(); check(state.enabled, 'admin activation reaches policy API');
+      check(await page.getByText('Đã bật', { exact: true }).isVisible(), 'enabled AI has an explicit status label');
     }
     await page.getByRole('button', { name: 'Thu hồi đồng ý', exact: true }).click(); await grant.waitFor();
     check(!state.consented, 'revoke reaches consent API');
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'AI page fits viewport');
+  });
+  await run('AI status becomes unknown when refresh fails', async () => {
+    await signIn('admin', 'dashboard-ai');
+    await page.getByText('Đang tắt', { exact: true }).waitFor();
+    state.enabled = true;
+    await page.getByRole('button', { name: 'Tải lại trạng thái', exact: true }).click();
+    await page.getByText('Đã bật', { exact: true }).waitFor();
+    state.fail = '/ai/policy';
+    await page.getByRole('button', { name: 'Tải lại trạng thái', exact: true }).click();
+    await page.getByRole('alert').filter({ hasText: 'Chưa xác minh được trạng thái AI' }).waitFor();
+    check(await page.getByText('Đã bật', { exact: true }).count() === 0, 'failed refresh does not present a stale enabled label');
+    check(await page.getByRole('button', { name: 'Tắt AI toàn phòng khám' }).count() === 0, 'global switch awaits verified status');
+    state.fail = '';
+    await page.getByRole('button', { name: 'Tải lại quyền AI', exact: true }).click();
+    await page.getByText('Đã bật', { exact: true }).waitFor();
   });
   await run('shared account settings save, password failure, successful logout', async () => {
     await signIn('doctor', 'dashboard-ai');
