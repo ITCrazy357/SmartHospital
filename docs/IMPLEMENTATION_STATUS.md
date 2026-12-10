@@ -1,5 +1,7 @@
 # SmartHospital — các phần đã triển khai ngày 02/11/2026
 
+Cập nhật tiếp theo: [Hoàn thiện dashboard và khu vực phòng khám ngày 11/12/2026](DASHBOARD_COMPLETION.md).
+
 Phạm vi: sửa các lỗi trong review 01/11 và bổ sung luồng khám ngoại trú phục vụ thử nghiệm phòng khám. Mỗi nhóm dưới đây được commit và push riêng lên `origin/main`. Không chạy migration hay thao tác trên database thật.
 
 ## Đối chiếu review
