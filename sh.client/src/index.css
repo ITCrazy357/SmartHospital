@@ -35,37 +35,33 @@
 
 @layer components {
   .workspace-theme {
-    --color-primary: #145b66;
     --workspace-line: #dce5ec;
     --workspace-shadow:
       0 1px 2px rgb(15 32 53 / 4%), 0 10px 30px rgb(15 32 53 / 4%);
   }
   .workspace-shell {
-    @apply min-h-screen bg-[#f4f7fa] lg:grid lg:grid-cols-[14rem_minmax(0,1fr)];
+    @apply min-h-screen bg-background-light lg:grid lg:grid-cols-[14rem_minmax(0,1fr)];
   }
   .workspace-sidebar {
-    @apply flex flex-col gap-4 bg-[#102638] px-4 py-4 text-slate-200 lg:sticky lg:top-0 lg:h-dvh lg:gap-9 lg:px-3 lg:py-6;
+    @apply flex flex-col gap-4 border-b border-slate-200 bg-white px-4 py-4 text-slate-700 lg:sticky lg:top-0 lg:h-dvh lg:gap-9 lg:border-r lg:border-b-0 lg:px-3 lg:py-6;
   }
   .workspace-brand {
-    @apply flex min-h-10 items-center gap-2.5 px-1 text-base font-bold tracking-tight text-white lg:px-2;
-  }
-  .workspace-brand-icon {
-    @apply grid size-9 shrink-0 place-items-center rounded-xl bg-[#245465] text-teal-100;
+    @apply flex min-h-10 items-center gap-2.5 px-1 text-base font-bold tracking-tight text-slate-900 lg:px-2;
   }
   .workspace-links {
     @apply grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap lg:flex-col;
   }
   .workspace-link {
-    @apply flex min-h-10 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white sm:text-sm;
+    @apply flex min-h-10 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 sm:text-sm;
   }
   .workspace-link[aria-current="page"] {
-    @apply bg-[#234658] font-semibold text-white ring-1 ring-inset ring-white/10;
+    @apply bg-primary/10 font-semibold text-blue-800;
   }
   .workspace-identity {
-    @apply mt-auto hidden items-center gap-2 border-t border-white/10 pt-4 lg:flex;
+    @apply mt-auto hidden items-center gap-2 border-t border-slate-200 pt-4 lg:flex;
   }
   .workspace-avatar {
-    @apply grid size-9 shrink-0 place-items-center rounded-full bg-white/10 text-sm font-semibold text-white;
+    @apply grid size-9 shrink-0 place-items-center rounded-full bg-primary/10 text-sm font-semibold text-blue-800;
   }
   .workspace-main {
     @apply min-w-0;
@@ -74,7 +70,7 @@
     @apply mx-auto w-full max-w-[82rem] min-w-0 space-y-5 px-4 py-6 sm:px-6 lg:px-8 lg:py-8;
   }
   .workspace-title {
-    @apply text-[1.7rem] leading-tight font-bold tracking-tight text-[#142b3d] sm:text-[2rem];
+    @apply text-[1.7rem] leading-tight font-bold tracking-tight text-slate-900 sm:text-[2rem];
   }
   .workspace-card {
     @apply min-w-0 rounded-2xl border bg-white;
@@ -91,7 +87,7 @@
   .workspace-tab[aria-current="page"],
   .workspace-tab[aria-pressed="true"],
   .workspace-tab[aria-selected="true"] {
-    @apply bg-[#e8f3f4] font-semibold text-[#145b66];
+    @apply bg-primary/10 font-semibold text-blue-800;
   }
   .workspace-control {
     @apply min-h-10 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 transition-colors focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15 disabled:bg-slate-100;
@@ -107,11 +103,11 @@
   }
   .workspace-theme
     :is(button, a, summary, input[type="checkbox"]):focus-visible {
-    outline: 2px solid #21868d;
+    outline: 2px solid var(--color-primary);
     outline-offset: 3px;
   }
   .workspace-theme input[type="checkbox"] {
-    accent-color: #145b66;
+    accent-color: var(--color-primary);
   }
 }
 

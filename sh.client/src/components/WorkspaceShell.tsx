@@ -1,7 +1,5 @@
 import React from "react";
 import {
-  Activity,
-  ArrowUpRight,
   Hospital,
   LayoutGrid,
   LogOut,
@@ -10,6 +8,7 @@ import {
 } from "lucide-react";
 import type { ApiAuthUser } from "../api/client";
 import { defaultDashboardViewForUser } from "../utils/dashboardRbac";
+import { SmartHospitalLogo } from "./SmartHospitalLogo";
 
 type Props = {
   user: ApiAuthUser;
@@ -52,12 +51,10 @@ export function WorkspaceShell({
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => onNavigate(home)}
+            onClick={() => onNavigate(role === "user" ? "home" : home)}
             className="workspace-brand"
           >
-            <span className="workspace-brand-icon">
-              <Activity size={21} aria-hidden />
-            </span>
+            <SmartHospitalLogo />
             SmartHospital
           </button>
           <button
@@ -86,26 +83,16 @@ export function WorkspaceShell({
             <UserRound size={17} aria-hidden className="shrink-0" />
             Tài khoản của tôi
           </button>
-          {role === "user" && (
-            <button
-              type="button"
-              onClick={() => onNavigate("home")}
-              className="workspace-link"
-            >
-              <ArrowUpRight size={17} aria-hidden className="shrink-0" />
-              Trang đặt khám
-            </button>
-          )}
         </nav>
         <div className="workspace-identity">
           <span className="workspace-avatar" aria-hidden>
             {user.fullName.trim().slice(0, 1).toUpperCase() || "S"}
           </span>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-white">
+            <p className="truncate text-sm font-semibold text-slate-900">
               {user.fullName}
             </p>
-            <p className="mt-0.5 text-xs text-slate-300">{roleLabels[role]}</p>
+            <p className="mt-0.5 text-xs text-slate-600">{roleLabels[role]}</p>
           </div>
           <button
             type="button"

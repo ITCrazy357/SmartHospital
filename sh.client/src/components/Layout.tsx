@@ -20,6 +20,7 @@ import { resolveApiAssetUrl, type ApiAuthUser } from "../api/client";
 import { formatDoctorName } from "../utils/formatDoctorName";
 import { isAdminUser, isDoctorUser } from "../utils/dashboardRbac";
 import { ModalOverlay, ModalCloseButton } from "./ModalOverlay";
+import { SmartHospitalLogo } from "./SmartHospitalLogo";
 
 interface HeaderProps {
   onNavigate: (view: string) => void;
@@ -80,9 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className="flex items-center gap-2 cursor-pointer min-h-[44px]"
                 onClick={() => onNavigate(homeTarget)}
               >
-                <div className="w-10 h-10 bg-primary rounded-xl flex items-center justify-center shrink-0">
-                  <div className="w-6 h-6 border-4 border-white rounded-full border-t-transparent animate-spin-slow"></div>
-                </div>
+                <SmartHospitalLogo />
                 <span className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight hidden sm:inline">
                   SmartHospital
                 </span>

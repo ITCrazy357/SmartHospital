@@ -108,7 +108,7 @@ export function ScheduleManager() {
     <section className="workspace-card">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-4 py-5 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-teal-50 text-primary">
+          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
             <CalendarClock size={22} aria-hidden />
           </span>
           <div>
