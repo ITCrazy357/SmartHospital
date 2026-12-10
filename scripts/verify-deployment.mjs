@@ -72,7 +72,7 @@ async function probe(url, kind, expected, { fetchImpl, requestMs }) {
 }
 
 export async function verifyDeployment({
-  sha, repository, token, apiUrl = DEFAULT_API, webUrl = DEFAULT_WEB,
+  sha, repository, token, ciRunId, apiUrl = DEFAULT_API, webUrl = DEFAULT_WEB,
   timeoutMs = 900000, intervalMs = 15000, requestMs = 10000,
   fetchImpl = fetch, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
   log = console.log,
@@ -83,6 +83,8 @@ export async function verifyDeployment({
       !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) ||
       repository.split('/').some(part => part === '.' || part === '..')) throw new Error('Invalid GitHub repository.');
   if (!token) throw new Error('GITHUB_TOKEN is required to verify CI/main metadata.');
+  if (ciRunId !== undefined && !/^[1-9][0-9]{0,19}$/.test(String(ciRunId)))
+    throw new Error('Invalid triggering CI run ID.');
   if (![timeoutMs, intervalMs, requestMs].every(n => Number.isSafeInteger(n) && n > 0)) throw new Error('Invalid verification timing.');
   apiUrl = deploymentUrl(apiUrl);
   webUrl = deploymentUrl(webUrl);
@@ -95,8 +97,17 @@ export async function verifyDeployment({
   };
   const superseded = () => ({ status: 'superseded', revision: sha });
   if (await main() !== sha) return superseded();
-  const runs = await githubJson(`/repos/${repoPath}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&status=success&per_page=10`, settings);
-  const passed = runs?.workflow_runs?.find(run => run.head_sha === sha && run.head_branch === 'main' &&
+  // A completion event can arrive before GitHub's filtered run list is updated.
+  // Look up the run from that event directly and validate it independently.
+  let candidates;
+  if (ciRunId !== undefined) {
+    const run = await githubJson(`/repos/${repoPath}/actions/runs/${ciRunId}`, settings);
+    candidates = String(run?.id) === String(ciRunId) && run.path === '.github/workflows/ci.yml' ? [run] : [];
+  } else {
+    const runs = await githubJson(`/repos/${repoPath}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&status=success&per_page=10`, settings);
+    candidates = runs?.workflow_runs;
+  }
+  const passed = candidates?.find(run => run.head_sha === sha && run.head_branch === 'main' &&
     run.event === 'push' && run.conclusion === 'success' && run.head_repository?.full_name === repository);
   if (!passed) throw new Error('No successful main push CI run exists for the requested revision.');
 
@@ -173,9 +184,9 @@ export async function verifyDeployment({
 }
 
 async function main() {
-  const { DEPLOY_SHA: sha, GITHUB_REPOSITORY: repository, GITHUB_TOKEN: token,
+  const { DEPLOY_SHA: sha, GITHUB_REPOSITORY: repository, GITHUB_TOKEN: token, DEPLOY_CI_RUN_ID: ciRunId,
     PRODUCTION_API_URL: apiUrl, PRODUCTION_WEB_URL: webUrl } = process.env;
-  const result = await verifyDeployment({ sha, repository, token, apiUrl: apiUrl || DEFAULT_API, webUrl: webUrl || DEFAULT_WEB });
+  const result = await verifyDeployment({ sha, repository, token, ciRunId: ciRunId || undefined, apiUrl: apiUrl || DEFAULT_API, webUrl: webUrl || DEFAULT_WEB });
   const message = result.status === 'verified'
     ? `Verified production source for CI revision ${result.revision}. Backend: ${result.backendRevision} (${result.backendSource}); frontend: ${result.frontendRevision} (${result.frontendSource}). Readiness and page checks passed.`
     : `Superseded revision ${result.revision}: main has advanced; this run does not claim a verified deployment.`;

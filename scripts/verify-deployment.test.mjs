@@ -112,6 +112,17 @@ test('refuses production probes when there is no passing main-push CI for that S
   assert.equal(f.calls.every(c => c.url.hostname === 'api.github.com'), true);
 });
 
+test('checks the triggering CI directly even before the filtered run list is updated', async () => {
+  const run = { id: 12, path: '.github/workflows/ci.yml', head_sha: sha,
+    head_branch: 'main', event: 'push', conclusion: 'success', head_repository: { full_name: repository } };
+  const f = fixture({ ci: false, mutate: url => url.pathname.endsWith('/actions/runs/12') ? json(run) : undefined });
+  assert.equal((await f.run({ ciRunId: '12' })).ciRunId, 12);
+  assert.equal(f.calls.some(c => c.url.pathname.endsWith('/ci.yml/runs')), false);
+  const wrongWorkflow = fixture({ mutate: url => url.pathname.endsWith('/actions/runs/12') ? json({ ...run, path: '.github/workflows/cd.yml' }) : undefined });
+  await assert.rejects(wrongWorkflow.run({ ciRunId: '12' }), /No successful main push CI/);
+  assert.equal(wrongWorkflow.calls.every(c => c.url.hostname === 'api.github.com'), true);
+});
+
 test('ignores fork/PR CI and a passing CI on another revision', async () => {
   for (const changed of [{ event: 'pull_request' }, { head_sha: old },
     { head_repository: { full_name: 'fork/SmartHospital' } }, { head_branch: 'other' }, { conclusion: 'failure' }]) {
