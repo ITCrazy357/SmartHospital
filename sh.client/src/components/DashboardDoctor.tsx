@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Activity,
   BarChart3,
@@ -44,10 +44,18 @@ import { DoctorAiAssistantTab } from "./doctor/DoctorAiAssistantTab";
 import { MedicalRecordHistory } from "./MedicalRecordHistory";
 import { ListPagination } from "./ListPagination";
 import { usePagination, PAGE_SIZE } from "../utils/usePagination";
+import {
+  clinicDate,
+  clinicDayDifference,
+  addClinicDays,
+  validDoctorRange,
+  createLatestRequest,
+} from "../utils/doctor-workflow";
 
 function formatSlotDate(iso: string): string {
   const d = new Date(iso);
   return d.toLocaleDateString("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
     weekday: "short",
     day: "2-digit",
     month: "2-digit",
@@ -57,7 +65,11 @@ function formatSlotDate(iso: string): string {
 
 function formatSlotTime(iso: string): string {
   const d = new Date(iso);
-  return d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleTimeString("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function formatStatus(status: string): string {
@@ -67,27 +79,24 @@ function formatStatus(status: string): string {
 }
 
 function addDaysIso(isoDate: string, days: number): string {
-  const d = new Date(isoDate + "T12:00:00");
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
+  return addClinicDays(isoDate, days);
 }
 
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return clinicDate();
 }
 
 /** Trả về ngày thứ 2 (ISO YYYY-MM-DD) của tuần chứa ngày đã cho. */
 function startOfIsoWeek(isoDate: string): string {
-  const d = new Date(isoDate + "T12:00:00");
-  const dow = d.getDay();
+  const d = new Date(isoDate + "T12:00:00Z");
+  const dow = d.getUTCDay();
   const diff = dow === 0 ? -6 : 1 - dow;
-  d.setDate(d.getDate() + diff);
+  d.setUTCDate(d.getUTCDate() + diff);
   return d.toISOString().slice(0, 10);
 }
 
 function isoDateOf(d: Date): string {
-  const tz = new Date(d.getTime() - d.getTimezoneOffset() * 60_000);
-  return tz.toISOString().slice(0, 10);
+  return clinicDate(d);
 }
 
 function formatDayHeaderLong(iso: string): string {
@@ -117,10 +126,7 @@ function formatWeekRange(startIso: string, endIso: string): string {
 
 function formatRelativeDate(iso: string | null): string {
   if (!iso) return "—";
-  const d = new Date(iso);
-  const now = new Date();
-  const diffMs = d.getTime() - now.getTime();
-  const diffDays = Math.round(diffMs / 86_400_000);
+  const diffDays = clinicDayDifference(iso);
   if (diffDays === 0) return `Hôm nay · ${formatSlotTime(iso)}`;
   if (diffDays === 1) return `Ngày mai · ${formatSlotTime(iso)}`;
   if (diffDays === -1) return `Hôm qua · ${formatSlotTime(iso)}`;
@@ -230,8 +236,7 @@ type CalendarView = "day" | "week";
 type StatsRangePreset = "7d" | "30d" | "90d" | "custom";
 
 function isoDateOnlyLocal(d: Date): string {
-  const tz = new Date(d.getTime() - d.getTimezoneOffset() * 60_000);
-  return tz.toISOString().slice(0, 10);
+  return clinicDate(d);
 }
 
 function statsPresetRange(preset: Exclude<StatsRangePreset, "custom">): {
@@ -240,19 +245,48 @@ function statsPresetRange(preset: Exclude<StatsRangePreset, "custom">): {
 } {
   const today = isoDateOnlyLocal(new Date());
   const days = preset === "7d" ? 7 : preset === "30d" ? 30 : 90;
-  const fromD = new Date();
-  fromD.setDate(fromD.getDate() - (days - 1));
-  return { from: isoDateOnlyLocal(fromD), to: today };
+  return { from: addDaysIso(today, -(days - 1)), to: today };
 }
 
-export const DashboardDoctor: React.FC = () => {
+type ResourceKey =
+  | "slots"
+  | "leave"
+  | "pending"
+  | "records"
+  | "patients"
+  | "appointments"
+  | "stats";
+const RESOURCE_LABELS: Record<ResourceKey, string> = {
+  slots: "Lịch ca",
+  leave: "Đơn nghỉ phép",
+  pending: "Ca chờ hồ sơ",
+  records: "Hồ sơ",
+  patients: "Bệnh nhân",
+  appointments: "Lịch hẹn",
+  stats: "Thống kê",
+};
+
+export const DashboardDoctor: React.FC<{ onOpenClinic?: () => void }> = ({
+  onOpenClinic,
+}) => {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<DoctorTab>("overview");
 
   // ============ Slot state (Tab Lịch ca) ============
   const [slots, setSlots] = useState<ApiAppointmentSlot[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Partial<Record<ResourceKey, string>>>(
+    {},
+  );
+  const [refresh, setRefresh] = useState(0);
+  const [recordPatient, setRecordPatient] = useState<ApiDoctorPatient | null>(
+    null,
+  );
+  const requests = useRef(
+    Object.fromEntries(
+      Object.keys(RESOURCE_LABELS).map((key) => [key, createLatestRequest()]),
+    ) as Record<ResourceKey, ReturnType<typeof createLatestRequest>>,
+  );
   const [fromDate, setFromDate] = useState(() => todayIso());
   const [toDate, setToDate] = useState(() => presetRange(7).to);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -323,52 +357,84 @@ export const DashboardDoctor: React.FC = () => {
   const [statsLoading, setStatsLoading] = useState(false);
 
   // ============ Loaders ============
+  const loadResource = <T,>(
+    key: ResourceKey,
+    fetcher: () => Promise<T>,
+    setData: (data: T) => void,
+    setBusy: (value: boolean) => void,
+  ) => {
+    setBusy(true);
+    setErrors((current) => ({ ...current, [key]: undefined }));
+    return requests.current[key].run(fetcher, {
+      success: setData,
+      failure: (e) =>
+        setErrors((current) => ({
+          ...current,
+          [key]: e instanceof Error ? e.message : "Không tải được dữ liệu",
+        })),
+      finish: () => setBusy(false),
+    });
+  };
   const loadSlots = () => {
-    setLoading(true);
-    api
-      .getMySlots(fromDate)
-      .then(setSlots)
-      .catch((e) => {
-        setError(e instanceof Error ? e.message : "Không tải được lịch");
-        setSlots([]);
-      })
-      .finally(() => setLoading(false));
+    if (!validDoctorRange(fromDate, toDate)) {
+      requests.current.slots.invalidate();
+      setLoading(false);
+      setErrors((current) => ({
+        ...current,
+        slots: "Chọn khoảng ngày hợp lệ, ngày bắt đầu không sau ngày kết thúc.",
+      }));
+      return;
+    }
+    return loadResource(
+      "slots",
+      () => api.getMySlots(fromDate),
+      setSlots,
+      setLoading,
+    );
   };
 
   const loadLeaveRequests = () => {
-    setLeaveLoading(true);
-    api
-      .getMyLeaveRequests()
-      .then(setLeaveRequests)
-      .catch(() => setLeaveRequests([]))
-      .finally(() => setLeaveLoading(false));
+    return loadResource(
+      "leave",
+      () => api.getMyLeaveRequests(),
+      setLeaveRequests,
+      setLeaveLoading,
+    );
   };
 
   const loadPendingMedical = () => {
-    setPendingMedicalLoading(true);
-    api
-      .getDoctorPendingMedicalAppointments()
-      .then(setPendingMedical)
-      .catch(() => setPendingMedical([]))
-      .finally(() => setPendingMedicalLoading(false));
+    return loadResource(
+      "pending",
+      () => api.getDoctorPendingMedicalAppointments(),
+      setPendingMedical,
+      setPendingMedicalLoading,
+    );
   };
 
   const loadMyRecords = () => {
-    setMyRecordsLoading(true);
-    api
-      .getMyMedicalRecords()
-      .then(setMyRecords)
-      .catch(() => setMyRecords([]))
-      .finally(() => setMyRecordsLoading(false));
+    return loadResource(
+      "records",
+      () => api.getMyMedicalRecords(),
+      setMyRecords,
+      setMyRecordsLoading,
+    );
   };
 
   const loadPatients = () => {
-    setPatientsLoading(true);
-    api
-      .getMyDoctorPatients()
-      .then(setPatients)
-      .catch(() => setPatients([]))
-      .finally(() => setPatientsLoading(false));
+    return loadResource(
+      "patients",
+      () => api.getMyDoctorPatients(),
+      setPatients,
+      setPatientsLoading,
+    );
+  };
+  const refreshAll = () => {
+    loadSlots();
+    loadLeaveRequests();
+    loadPendingMedical();
+    loadMyRecords();
+    loadPatients();
+    setRefresh((value) => value + 1);
   };
 
   // ============ Modal handlers ============
@@ -381,6 +447,7 @@ export const DashboardDoctor: React.FC = () => {
   };
 
   const closeMedicalRecordModal = () => {
+    if (mrSubmitting) return;
     setMrModalAppt(null);
     setMrSymptoms("");
     setMrDiagnosis("");
@@ -403,22 +470,16 @@ export const DashboardDoctor: React.FC = () => {
     }
     setMrSubmitting(true);
     try {
-      const res = await api.createDoctorMedicalRecord({
+      await api.createDoctorMedicalRecord({
         appointmentId: mrModalAppt.id,
         symptoms: mrSymptoms.trim() || null,
         diagnosis: mrDiagnosis.trim() || null,
         treatment: mrTreatment.trim() || null,
         notes: mrNotes.trim() || null,
       });
-      toast.success(
-        res.embeddingStored
-          ? "Đã lưu hồ sơ và vector cho RAG."
-          : "Đã lưu hồ sơ. (Embedding: cần pgvector + OPENAI_API_KEY trên server.)",
-      );
-      closeMedicalRecordModal();
-      loadPendingMedical();
-      loadMyRecords();
-      loadSlots();
+      toast.success("Đã lưu hồ sơ khám.");
+      setMrModalAppt(null);
+      refreshAll();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Không lưu được hồ sơ");
     } finally {
@@ -427,6 +488,7 @@ export const DashboardDoctor: React.FC = () => {
   };
 
   const openEditRecordModal = (r: ApiDoctorMedicalRecordListItem) => {
+    setErReason("");
     setEditRecord(r);
     setErSymptoms(r.symptoms?.trim() ?? "");
     setErDiagnosis(r.diagnosis?.trim() ?? "");
@@ -435,6 +497,7 @@ export const DashboardDoctor: React.FC = () => {
   };
 
   const closeEditRecordModal = () => {
+    if (erSubmitting) return;
     setEditRecord(null);
     setErSymptoms("");
     setErDiagnosis("");
@@ -462,7 +525,7 @@ export const DashboardDoctor: React.FC = () => {
     }
     setErSubmitting(true);
     try {
-      const res = await api.updateDoctorMedicalRecord(editRecord.id, {
+      await api.updateDoctorMedicalRecord(editRecord.id, {
         version: editRecord.version,
         reason: erReason.trim(),
         symptoms: erSymptoms.trim() || null,
@@ -470,13 +533,9 @@ export const DashboardDoctor: React.FC = () => {
         treatment: erTreatment.trim() || null,
         notes: erNotes.trim() || null,
       });
-      toast.success(
-        res.embeddingStored
-          ? "Đã cập nhật hồ sơ và embedding."
-          : "Đã cập nhật hồ sơ.",
-      );
-      closeEditRecordModal();
-      loadMyRecords();
+      toast.success("Đã cập nhật hồ sơ.");
+      setEditRecord(null);
+      refreshAll();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Không cập nhật được");
     } finally {
@@ -487,7 +546,16 @@ export const DashboardDoctor: React.FC = () => {
   // ============ Effects ============
   useEffect(() => {
     loadSlots();
-  }, [fromDate]);
+  }, [fromDate, toDate]);
+
+  useEffect(
+    () => () => {
+      Object.values(requests.current).forEach((request) =>
+        request.invalidate(),
+      );
+    },
+    [],
+  );
 
   useEffect(() => {
     loadLeaveRequests();
@@ -508,23 +576,35 @@ export const DashboardDoctor: React.FC = () => {
       from = startOfIsoWeek(anchorDate);
       to = addDaysIso(from, 6);
     }
-    setAppointmentsLoading(true);
-    api
-      .getMyDoctorAppointments(from, to)
-      .then(setAppointments)
-      .catch(() => setAppointments([]))
-      .finally(() => setAppointmentsLoading(false));
-  }, [activeTab, calendarView, anchorDate]);
+    if (!validDoctorRange(from, to)) return;
+    void loadResource(
+      "appointments",
+      () => api.getMyDoctorAppointments(from, to),
+      setAppointments,
+      setAppointmentsLoading,
+    );
+    return () => requests.current.appointments.invalidate();
+  }, [activeTab, calendarView, anchorDate, refresh]);
 
   useEffect(() => {
     if (activeTab !== "stats") return;
-    setStatsLoading(true);
-    api
-      .getMyDoctorStats(statsFrom, statsTo)
-      .then(setRecordStats)
-      .catch(() => setRecordStats(null))
-      .finally(() => setStatsLoading(false));
-  }, [activeTab, statsFrom, statsTo]);
+    if (!validDoctorRange(statsFrom, statsTo)) {
+      setErrors((current) => ({
+        ...current,
+        stats: "Chọn khoảng ngày thống kê hợp lệ.",
+      }));
+      setRecordStats(null);
+      setStatsLoading(false);
+      return;
+    }
+    void loadResource(
+      "stats",
+      () => api.getMyDoctorStats(statsFrom, statsTo),
+      setRecordStats,
+      setStatsLoading,
+    );
+    return () => requests.current.stats.invalidate();
+  }, [activeTab, statsFrom, statsTo, refresh]);
 
   const applyStatsPreset = (p: Exclude<StatsRangePreset, "custom">) => {
     const r = statsPresetRange(p);
@@ -542,7 +622,7 @@ export const DashboardDoctor: React.FC = () => {
   // ============ Computed ============
   const filteredSlots = useMemo(() => {
     const list = slots.filter((s) => {
-      const dStr = s.slotTime.slice(0, 10);
+      const dStr = clinicDate(s.slotTime);
       if (dStr < fromDate) return false;
       if (toDate && dStr > toDate) return false;
       if (statusFilter === "available" && s.status !== "available")
@@ -588,6 +668,10 @@ export const DashboardDoctor: React.FC = () => {
   };
 
   const submitLeaveRequest = async () => {
+    if (!validDoctorRange(leaveStart, leaveEnd) || leaveStart < todayIso()) {
+      toast.error("Chọn ngày nghỉ hợp lệ từ hôm nay trở đi.");
+      return;
+    }
     if (leaveStart > leaveEnd) {
       toast.error("Ngày bắt đầu không được sau ngày kết thúc.");
       return;
@@ -621,6 +705,21 @@ export const DashboardDoctor: React.FC = () => {
   };
 
   const pendingCount = pendingMedical.length;
+  const recordActions = new Map<string, string>();
+  pendingMedical.forEach((row) => recordActions.set(row.id, "Nhập hồ sơ"));
+  myRecords.forEach((row) => {
+    if (row.appointmentId)
+      recordActions.set(row.appointmentId, "Xem / sửa hồ sơ");
+  });
+  const openAppointmentRecord = (id: string) => {
+    const record = myRecords.find((row) => row.appointmentId === id);
+    if (record) {
+      openEditRecordModal(record);
+      return;
+    }
+    const pending = pendingMedical.find((row) => row.id === id);
+    if (pending) openMedicalRecordModal(pending);
+  };
 
   // ============ Render ============
   return (
@@ -637,22 +736,53 @@ export const DashboardDoctor: React.FC = () => {
                 bệnh nhân của bạn — tất cả trong một chỗ.
               </p>
             </div>
-            {!pendingMedicalLoading && pendingCount > 0 ? (
-              <div className="flex items-center gap-2 rounded-2xl bg-amber-50 border border-amber-200/80 px-4 py-2 text-sm text-amber-950 shadow-sm">
-                <span className="font-semibold tabular-nums text-lg">
-                  {pendingCount}
-                </span>
-                <span className="text-amber-900/90">ca chờ nhập hồ sơ</span>
-              </div>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="rounded-xl border bg-white px-3 py-2 text-sm font-semibold"
+                onClick={refreshAll}
+              >
+                Tải lại dữ liệu
+              </button>
+              {onOpenClinic && (
+                <button
+                  type="button"
+                  className="rounded-xl bg-primary px-3 py-2 text-sm font-semibold text-white"
+                  onClick={onOpenClinic}
+                >
+                  Mở phòng khám
+                </button>
+              )}
+              {!pendingMedicalLoading && pendingCount > 0 ? (
+                <div className="flex items-center gap-2 rounded-2xl bg-amber-50 border border-amber-200/80 px-4 py-2 text-sm text-amber-950 shadow-sm">
+                  <span className="font-semibold tabular-nums text-lg">
+                    {pendingCount}
+                  </span>
+                  <span className="text-amber-900/90">ca chờ nhập hồ sơ</span>
+                </div>
+              ) : null}
+            </div>
           </div>
         </header>
 
-        {error && (
-          <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-2xl text-red-800 text-sm shadow-sm">
-            {error}
-          </div>
-        )}
+        {Object.entries(errors)
+          .filter(([, message]) => message)
+          .map(([key, message]) => (
+            <div
+              key={key}
+              role="alert"
+              className="mb-3 p-4 bg-red-50 border border-red-200 rounded-2xl text-red-800 text-sm"
+            >
+              {RESOURCE_LABELS[key as ResourceKey]}: {message}{" "}
+              <button
+                type="button"
+                className="ml-2 underline font-semibold"
+                onClick={refreshAll}
+              >
+                Thử tải lại
+              </button>
+            </div>
+          ))}
 
         <div className="rounded-3xl border border-slate-200 bg-white shadow-sm overflow-hidden">
           <div className="border-b border-slate-100 bg-slate-50/40 px-2 sm:px-4">
@@ -705,6 +835,8 @@ export const DashboardDoctor: React.FC = () => {
           <div className="p-4 sm:p-6">
             {activeTab === "overview" && (
               <OverviewTab
+                patientFilter={recordPatient}
+                onClearPatientFilter={() => setRecordPatient(null)}
                 pendingMedical={pendingMedical}
                 pendingMedicalLoading={pendingMedicalLoading}
                 myRecords={myRecords}
@@ -743,18 +875,26 @@ export const DashboardDoctor: React.FC = () => {
 
             {activeTab === "appointments" && (
               <AppointmentsTab
+                recordActions={recordActions}
+                onOpenRecord={openAppointmentRecord}
                 appointments={appointments}
                 loading={appointmentsLoading}
                 view={calendarView}
                 anchorDate={anchorDate}
                 onChangeView={setCalendarView}
-                onSetAnchorDate={setAnchorDate}
+                onSetAnchorDate={(day) => {
+                  if (validDoctorRange(day, day)) setAnchorDate(day);
+                }}
                 onJumpToToday={() => setAnchorDate(todayIso())}
               />
             )}
 
             {activeTab === "patients" && (
               <PatientsTab
+                onViewRecords={(patient) => {
+                  setRecordPatient(patient);
+                  setActiveTab("overview");
+                }}
                 patients={filteredPatients}
                 totalCount={patients.length}
                 loading={patientsLoading}
@@ -819,6 +959,7 @@ export const DashboardDoctor: React.FC = () => {
                   Triệu chứng
                 </span>
                 <textarea
+                  disabled={mrSubmitting}
                   value={mrSymptoms}
                   onChange={(e) => setMrSymptoms(e.target.value)}
                   rows={2}
@@ -831,6 +972,7 @@ export const DashboardDoctor: React.FC = () => {
                   Chẩn đoán
                 </span>
                 <textarea
+                  disabled={mrSubmitting}
                   value={mrDiagnosis}
                   onChange={(e) => setMrDiagnosis(e.target.value)}
                   rows={2}
@@ -842,6 +984,7 @@ export const DashboardDoctor: React.FC = () => {
                   Điều trị
                 </span>
                 <textarea
+                  disabled={mrSubmitting}
                   value={mrTreatment}
                   onChange={(e) => setMrTreatment(e.target.value)}
                   rows={2}
@@ -853,6 +996,7 @@ export const DashboardDoctor: React.FC = () => {
                   Ghi chú
                 </span>
                 <textarea
+                  disabled={mrSubmitting}
                   value={mrNotes}
                   onChange={(e) => setMrNotes(e.target.value)}
                   rows={2}
@@ -915,6 +1059,7 @@ export const DashboardDoctor: React.FC = () => {
                   Triệu chứng
                 </span>
                 <textarea
+                  disabled={erSubmitting}
                   value={erSymptoms}
                   onChange={(e) => setErSymptoms(e.target.value)}
                   rows={2}
@@ -926,6 +1071,7 @@ export const DashboardDoctor: React.FC = () => {
                   Chẩn đoán
                 </span>
                 <textarea
+                  disabled={erSubmitting}
                   value={erDiagnosis}
                   onChange={(e) => setErDiagnosis(e.target.value)}
                   rows={2}
@@ -937,6 +1083,7 @@ export const DashboardDoctor: React.FC = () => {
                   Điều trị
                 </span>
                 <textarea
+                  disabled={erSubmitting}
                   value={erTreatment}
                   onChange={(e) => setErTreatment(e.target.value)}
                   rows={2}
@@ -948,6 +1095,7 @@ export const DashboardDoctor: React.FC = () => {
                   Ghi chú
                 </span>
                 <textarea
+                  disabled={erSubmitting}
                   value={erNotes}
                   onChange={(e) => setErNotes(e.target.value)}
                   rows={2}
@@ -960,6 +1108,7 @@ export const DashboardDoctor: React.FC = () => {
               <input
                 className="block border rounded-lg p-2 w-full"
                 value={erReason}
+                disabled={erSubmitting}
                 maxLength={1000}
                 onChange={(e) => setErReason(e.target.value)}
                 required
@@ -1040,6 +1189,8 @@ const DocTabButton: React.FC<DocTabButtonProps> = ({
 
 // ---------------- Overview Tab ----------------
 interface OverviewTabProps {
+  patientFilter: ApiDoctorPatient | null;
+  onClearPatientFilter: () => void;
   pendingMedical: ApiDoctorPendingMedicalAppointment[];
   pendingMedicalLoading: boolean;
   myRecords: ApiDoctorMedicalRecordListItem[];
@@ -1059,6 +1210,8 @@ interface OverviewTabProps {
 }
 
 const OverviewTab: React.FC<OverviewTabProps> = ({
+  patientFilter,
+  onClearPatientFilter,
   pendingMedical,
   pendingMedicalLoading,
   myRecords,
@@ -1081,34 +1234,48 @@ const OverviewTab: React.FC<OverviewTabProps> = ({
 
   const filteredPending = useMemo(() => {
     const q = pendingSearch.trim().toLowerCase();
-    if (!q) return pendingMedical;
-    return pendingMedical.filter((a) =>
-      `${a.patientName} ${a.patientEmail}`.toLowerCase().includes(q),
+    return pendingMedical.filter(
+      (a) =>
+        (!patientFilter || a.patientId === patientFilter.id) &&
+        `${a.patientName} ${a.patientEmail}`.toLowerCase().includes(q),
     );
-  }, [pendingMedical, pendingSearch]);
+  }, [pendingMedical, pendingSearch, patientFilter]);
 
   const filteredRecords = useMemo(() => {
     const q = recordsSearch.trim().toLowerCase();
-    if (!q) return myRecords;
-    return myRecords.filter((r) =>
-      `${r.patientName} ${r.patientEmail}`.toLowerCase().includes(q),
+    return myRecords.filter(
+      (r) =>
+        (!patientFilter || r.patientId === patientFilter.id) &&
+        `${r.patientName} ${r.patientEmail}`.toLowerCase().includes(q),
     );
-  }, [myRecords, recordsSearch]);
+  }, [myRecords, recordsSearch, patientFilter]);
 
   const pendingPage = usePagination(
     filteredPending,
     PAGE_SIZE.overview,
-    pendingSearch,
+    `${pendingSearch}:${patientFilter?.id ?? ""}`,
   );
   const recordsPage = usePagination(
     filteredRecords,
     PAGE_SIZE.overview,
-    recordsSearch,
+    `${recordsSearch}:${patientFilter?.id ?? ""}`,
   );
   const leavePage = usePagination(leaveRequests, PAGE_SIZE.overview);
 
   return (
     <div className="grid lg:grid-cols-2 gap-6">
+      {patientFilter && (
+        <div className="lg:col-span-2 rounded-xl bg-sky-50 p-3 text-sm">
+          Hồ sơ của {patientFilter.fullName}{" "}
+          <button
+            type="button"
+            onClick={onClearPatientFilter}
+            className="ml-3 font-semibold underline"
+          >
+            Xem tất cả bệnh nhân
+          </button>
+        </div>
+      )}
       {/* Hồ sơ sau ca khám */}
       <section className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
         <div className="px-4 py-3.5 border-b border-slate-100 bg-gradient-to-r from-primary/[0.06] to-transparent flex items-center gap-3">
@@ -1669,6 +1836,8 @@ const SlotsTab: React.FC<SlotsTabProps> = ({
 
 // ---------------- Appointments Tab (Day/Week) ----------------
 interface AppointmentsTabProps {
+  recordActions: Map<string, string>;
+  onOpenRecord: (id: string) => void;
   appointments: ApiDoctorAppointment[];
   loading: boolean;
   view: CalendarView;
@@ -1679,6 +1848,8 @@ interface AppointmentsTabProps {
 }
 
 const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
+  recordActions,
+  onOpenRecord,
   appointments,
   loading,
   view,
@@ -1801,7 +1972,11 @@ const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
           <Loader2 className="w-10 h-10 text-primary animate-spin" />
         </div>
       ) : view === "day" ? (
-        <DayAppointmentList appointments={appointments} />
+        <DayAppointmentList
+          appointments={appointments}
+          recordActions={recordActions}
+          onOpenRecord={onOpenRecord}
+        />
       ) : (
         <WeekAppointmentGrid
           appointments={appointments}
@@ -1817,8 +1992,10 @@ const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
 };
 
 const DayAppointmentList: React.FC<{
+  recordActions: Map<string, string>;
+  onOpenRecord: (id: string) => void;
   appointments: ApiDoctorAppointment[];
-}> = ({ appointments }) => {
+}> = ({ appointments, recordActions, onOpenRecord }) => {
   if (appointments.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-6 py-12 text-center">
@@ -1893,6 +2070,15 @@ const DayAppointmentList: React.FC<{
                   Đã có hồ sơ
                 </span>
               )}
+              {recordActions.has(a.id) && (
+                <button
+                  type="button"
+                  className="rounded-lg border border-primary px-2 py-1 text-xs font-semibold text-primary"
+                  onClick={() => onOpenRecord(a.id)}
+                >
+                  {recordActions.get(a.id)}
+                </button>
+              )}
             </div>
           </li>
         );
@@ -1939,7 +2125,7 @@ const WeekAppointmentGrid: React.FC<{
   }, [appointments]);
 
   return (
-    <div className="grid grid-cols-7 gap-2">
+    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
       {days.map((d, idx) => {
         const list = grouped.get(d.iso) ?? [];
         return (
@@ -2021,6 +2207,7 @@ const WeekAppointmentGrid: React.FC<{
 
 // ---------------- Patients Tab ----------------
 interface PatientsTabProps {
+  onViewRecords: (patient: ApiDoctorPatient) => void;
   patients: ApiDoctorPatient[];
   totalCount: number;
   loading: boolean;
@@ -2029,6 +2216,7 @@ interface PatientsTabProps {
 }
 
 const PatientsTab: React.FC<PatientsTabProps> = ({
+  onViewRecords,
   patients,
   totalCount,
   loading,
@@ -2100,7 +2288,11 @@ const PatientsTab: React.FC<PatientsTabProps> = ({
         <>
           <ul className="grid sm:grid-cols-2 gap-3">
             {patientsPage.paginatedItems.map((p) => (
-              <PatientCard key={p.id} patient={p} />
+              <PatientCard
+                key={p.id}
+                patient={p}
+                onViewRecords={() => onViewRecords(p)}
+              />
             ))}
           </ul>
           <ListPagination
@@ -2117,7 +2309,10 @@ const PatientsTab: React.FC<PatientsTabProps> = ({
   );
 };
 
-const PatientCard: React.FC<{ patient: ApiDoctorPatient }> = ({ patient }) => (
+const PatientCard: React.FC<{
+  patient: ApiDoctorPatient;
+  onViewRecords: () => void;
+}> = ({ patient, onViewRecords }) => (
   <li className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm hover:border-slate-300 hover:shadow-md transition-all">
     <div className="flex items-start gap-3">
       <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-50 border border-emerald-100 text-sm font-bold text-emerald-800">
@@ -2200,6 +2395,13 @@ const PatientCard: React.FC<{ patient: ApiDoctorPatient }> = ({ patient }) => (
         </div>
       </div>
     </div>
+    <button
+      type="button"
+      onClick={onViewRecords}
+      className="mt-3 rounded-lg border px-3 py-2 text-xs font-semibold text-primary"
+    >
+      Xem hồ sơ bệnh nhân
+    </button>
   </li>
 );
 

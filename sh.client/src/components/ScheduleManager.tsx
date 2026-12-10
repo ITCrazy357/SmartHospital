@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from "react";
 import { api, request, type ApiAuthUser } from "../api/client";
+import { createLatestRequest } from "../utils/doctor-workflow";
 type Rule = {
   weekday: number;
   startTime: string;
@@ -29,34 +30,63 @@ export function ScheduleManager() {
     [closed, setClosed] = useState(true),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
+    [loading, setLoading] = useState(false),
     [confirmed, setConfirmed] = useState(false);
+  const busyRef = useRef(false);
+  const planRequest = useRef(createLatestRequest());
   const currentDoctor = useRef(doctorId);
   currentDoctor.current = doctorId;
   const [exceptionPreview, setExceptionPreview] = useState<Preview | null>(
       null,
     ),
     [exceptionConfirmed, setExceptionConfirmed] = useState(false);
+  const [usersRetry, setUsersRetry] = useState(0);
   useEffect(() => {
+    let cancelled = false;
     api
       .getAdminUsers("doctor")
-      .then(setDoctors)
-      .catch((e) => setError(e.message));
-  }, []);
+      .then((rows) => {
+        if (!cancelled) setDoctors(rows);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [usersRetry]);
   const load = async () => {
-    if (!doctorId) return;
-    const p = await request<Plan>(`/admin/schedules/${doctorId}`);
-    if (doctorId !== currentDoctor.current) return;
-    setPlan(p);
-    setRules(p.rules);
-    setPreview(null);
-    setConfirmed(false);
-    setExceptionPreview(null);
-    setExceptionConfirmed(false);
+    if (!doctorId || doctorId !== currentDoctor.current) return;
+    setLoading(true);
+    setError("");
+    await planRequest.current.run(
+      () => request<Plan>(`/admin/schedules/${doctorId}`),
+      {
+        success: (p) => {
+          setPlan(p);
+          setRules(p.rules);
+          setPreview(null);
+          setConfirmed(false);
+          setExceptionPreview(null);
+          setExceptionConfirmed(false);
+        },
+        failure: (e) =>
+          setError(e instanceof Error ? e.message : "Không tải được lịch"),
+        finish: () => setLoading(false),
+      },
+    );
   };
   useEffect(() => {
-    void load().catch((e) => setError(e.message));
+    if (!doctorId) {
+      setLoading(false);
+      return;
+    }
+    void load();
+    return () => planRequest.current.invalidate();
   }, [doctorId]);
   const action = async (fn: () => Promise<unknown>) => {
+    if (busyRef.current || loading) return;
+    busyRef.current = true;
     setBusy(true);
     setError("");
     try {
@@ -64,6 +94,7 @@ export function ScheduleManager() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Không cập nhật được lịch");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -83,9 +114,18 @@ export function ScheduleManager() {
           <select
             className="block border rounded-lg p-2"
             value={doctorId}
+            disabled={busy}
             onChange={(e) => {
               setDoctorId(e.target.value);
               setPlan(null);
+              setRules([]);
+              setPreview(null);
+              setConfirmed(false);
+              setExceptionPreview(null);
+              setExceptionConfirmed(false);
+              setDate("");
+              setReason("");
+              setError("");
             }}
           >
             <option value="">Chọn bác sĩ</option>
@@ -99,11 +139,27 @@ export function ScheduleManager() {
         </label>
         {error && (
           <p role="alert" className="text-red-700">
-            {error}
+            {error}{" "}
+            <button
+              type="button"
+              className="ml-2 underline"
+              disabled={busy || loading}
+              onClick={() => {
+                setError("");
+                if (doctorId) void load();
+                else setUsersRetry((value) => value + 1);
+              }}
+            >
+              Thử tải lại
+            </button>
           </p>
         )}
+        {loading && <p role="status">Đang tải lịch làm việc…</p>}
         {plan && (
-          <>
+          <fieldset
+            disabled={busy || loading}
+            className="space-y-4 disabled:opacity-70"
+          >
             <p>
               Ca đã đặt được bảo vệ. Thay đổi ảnh hưởng lịch đã đặt phải được xử
               lý trước khi áp dụng.
@@ -166,6 +222,7 @@ export function ScheduleManager() {
                   onClick={() => {
                     setRules((x) => x.filter((_, j) => i !== j));
                     setPreview(null);
+                    setConfirmed(false);
                   }}
                 >
                   Bỏ khung giờ
@@ -185,6 +242,7 @@ export function ScheduleManager() {
                   },
                 ]);
                 setPreview(null);
+                setConfirmed(false);
               }}
             >
               Thêm khung giờ
@@ -193,14 +251,16 @@ export function ScheduleManager() {
               className="border rounded-lg p-2 ml-3"
               disabled={busy}
               onClick={() =>
-                void action(async () =>
+                void action(async () => {
+                  setPreview(null);
+                  setConfirmed(false);
                   setPreview(
                     await request<Preview>(
                       `/admin/schedules/${doctorId}/preview`,
                       { method: "POST", body: JSON.stringify({ rules }) },
                     ),
-                  ),
-                )
+                  );
+                })
               }
             >
               Xem trước ảnh hưởng
@@ -273,7 +333,11 @@ export function ScheduleManager() {
                   className="block border p-2 rounded-lg w-full"
                   maxLength={1000}
                   value={reason}
-                  onChange={(e) => setReason(e.target.value)}
+                  onChange={(e) => {
+                    setReason(e.target.value);
+                    setExceptionPreview(null);
+                    setExceptionConfirmed(false);
+                  }}
                 />
               </label>
               <button
@@ -281,6 +345,8 @@ export function ScheduleManager() {
                 disabled={busy || !date || !reason.trim()}
                 onClick={() =>
                   void action(async () => {
+                    setExceptionPreview(null);
+                    setExceptionConfirmed(false);
                     setExceptionPreview(
                       await request<Preview>(
                         `/admin/schedules/${doctorId}/exceptions/preview`,
@@ -356,6 +422,8 @@ export function ScheduleManager() {
               disabled={busy}
               onClick={() =>
                 void action(async () => {
+                  setExceptionPreview(null);
+                  setExceptionConfirmed(false);
                   await request(`/admin/schedules/${doctorId}/generate`, {
                     method: "POST",
                   });
@@ -365,7 +433,7 @@ export function ScheduleManager() {
             >
               Bổ sung ca cho 30 ngày tới
             </button>
-          </>
+          </fieldset>
         )}
       </div>
     </details>
