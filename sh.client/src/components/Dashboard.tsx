@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Calendar,
   CalendarClock,
@@ -33,6 +33,7 @@ import {
   resolveApiAssetUrl,
   ApiRequestError,
   clearStoredAuth,
+  getStoredToken,
   AUTH_CLEARED_EVENT,
 } from "../api/client";
 import type {
@@ -51,6 +52,10 @@ import {
 } from "../utils/patient-register.validation";
 import { AdSlotSection } from "./AdSlotSection";
 import { PatientAppointmentTools } from "./PatientAppointmentTools";
+import {
+  createRequestSequence,
+  partitionPatientAppointments,
+} from "../utils/patientDashboard";
 
 function formatAppointmentDateTime(iso: string): string {
   const d = new Date(iso);
@@ -154,7 +159,7 @@ function paymentTypeLabel(type: string | null): string {
   return "Giao dịch";
 }
 
-type DashboardTab = "upcoming" | "history" | "payments";
+type DashboardTab = "upcoming" | "history" | "payments" | "records";
 type PaymentFilter = "all" | "paid" | "pending" | "failed";
 
 interface DashboardProps {
@@ -170,11 +175,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onNavigate,
 }) => {
   const toast = useToast();
+  const [now, setNow] = useState(Date.now);
   const [appointments, setAppointments] = useState<ApiAppointment[]>([]);
   const [loadingAppointments, setLoadingAppointments] = useState(true);
+  const [appointmentsPage, setAppointmentsPage] = useState(1);
+  const [appointmentsError, setAppointmentsError] = useState<string | null>(
+    null,
+  );
+  const [appointmentsRevision, setAppointmentsRevision] = useState(0);
   const [payments, setPayments] = useState<ApiPaymentHistoryItem[]>([]);
   const [paymentsPage, setPaymentsPage] = useState(1);
   const [loadingPayments, setLoadingPayments] = useState(true);
+  const [paymentsError, setPaymentsError] = useState<string | null>(null);
+  const [paymentsRevision, setPaymentsRevision] = useState(0);
+  const [records, setRecords] = useState<ApiPatientMedicalRecord[]>([]);
+  const [recordsLoading, setRecordsLoading] = useState(true);
+  const [recordsError, setRecordsError] = useState<string | null>(null);
+  const [recordsRevision, setRecordsRevision] = useState(0);
+  const recordRequests = useRef(createRequestSequence());
+  const cancelSubmitting = useRef(false);
 
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
@@ -225,21 +244,81 @@ export const Dashboard: React.FC<DashboardProps> = ({
   );
 
   useEffect(() => {
-    api
-      .getMyAppointments()
-      .then(setAppointments)
-      .catch(() => setAppointments([]))
-      .finally(() => setLoadingAppointments(false));
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
+    let active = true;
+    setLoadingAppointments(true);
+    setAppointmentsError(null);
+    api
+      .getMyAppointments(appointmentsPage)
+      .then((rows) => {
+        if (active) setAppointments(rows);
+      })
+      .catch((e) => {
+        if (active)
+          setAppointmentsError(
+            e instanceof Error ? e.message : "Không tải được lịch khám",
+          );
+      })
+      .finally(() => {
+        if (active) setLoadingAppointments(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [appointmentsPage, appointmentsRevision, user?.id]);
+
+  useEffect(() => {
+    let active = true;
     setLoadingPayments(true);
+    setPaymentsError(null);
     api
       .getMyPayments(paymentsPage)
-      .then(setPayments)
-      .catch(() => setPayments([]))
-      .finally(() => setLoadingPayments(false));
-  }, [paymentsPage]);
+      .then((rows) => {
+        if (active) setPayments(rows);
+      })
+      .catch((e) => {
+        if (active)
+          setPaymentsError(
+            e instanceof Error ? e.message : "Không tải được giao dịch",
+          );
+      })
+      .finally(() => {
+        if (active) setLoadingPayments(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [paymentsPage, paymentsRevision, user?.id]);
+
+  useEffect(() => {
+    if (activeTab !== "records") return;
+    let active = true;
+    setRecordsLoading(true);
+    setRecordsError(null);
+    api
+      .getMyPatientMedicalRecords()
+      .then((rows) => {
+        if (active) setRecords(rows);
+      })
+      .catch((e) => {
+        if (active)
+          setRecordsError(
+            e instanceof Error ? e.message : "Không tải được hồ sơ khám",
+          );
+      })
+      .finally(() => {
+        if (active) setRecordsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeTab, recordsRevision, user?.id]);
+
+  useEffect(() => () => recordRequests.current.invalidate(), []);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -256,6 +335,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, [user?.id, onProfileUpdated]);
 
   const handlePatientAvatarChange = async (file: File | null) => {
+    const originalToken = getStoredToken();
     setAvatarError(null);
     if (!file) {
       setPendingAvatarFile(null);
@@ -265,6 +345,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setAvatarBusy(true);
     try {
       const { user: u } = await api.updateMyAvatar(file);
+      if (!originalToken || getStoredToken() !== originalToken) return;
       onProfileUpdated(u);
       setPendingAvatarFile(null);
       toast.success("Đã cập nhật ảnh đại diện.");
@@ -291,6 +372,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   };
 
   const cancelEditProfile = () => {
+    setPwdForm({ currentPassword: "", password: "", confirmPassword: "" });
     setEditingProfile(false);
     setEditFieldErrors({});
     setEditError(null);
@@ -301,6 +383,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const submitEditProfile = async () => {
     if (!user) return;
+    const originalToken = getStoredToken();
     const clientErr = validateUpdateProfileForm({
       fullName: editForm.fullName,
       phone: editForm.phone,
@@ -343,14 +426,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setEditBusy(true);
     setEditError(null);
     setEditFieldErrors({});
+    let profileSaved = false;
     try {
       const { user: u } = await api.updateMyProfile({
         fullName: editForm.fullName.trim(),
         phone: editForm.phone.trim(),
       });
+      if (!originalToken || getStoredToken() !== originalToken) return;
       onProfileUpdated(u);
+      profileSaved = true;
       if (wantChangePwd) {
         await api.changeMyPassword(pwdForm);
+        if (getStoredToken() !== originalToken) return;
+        setPwdForm({ currentPassword: "", password: "", confirmPassword: "" });
         clearStoredAuth();
         window.dispatchEvent(
           new CustomEvent(AUTH_CLEARED_EVENT, {
@@ -369,9 +457,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
     } catch (e) {
       if (e instanceof ApiRequestError && e.fieldErrors) {
         setEditFieldErrors(e.fieldErrors);
+        if (profileSaved)
+          setEditError(
+            "Thông tin cá nhân đã được lưu. Mật khẩu chưa đổi; vui lòng kiểm tra và thử lại.",
+          );
       } else {
         setEditError(
-          e instanceof Error ? e.message : "Không cập nhật được hồ sơ",
+          `${profileSaved ? "Thông tin cá nhân đã được lưu. Chưa đổi được mật khẩu: " : ""}${e instanceof Error ? e.message : "Không cập nhật được hồ sơ"}`,
         );
       }
     } finally {
@@ -379,34 +471,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
   };
 
-  const { upcoming, past } = useMemo(() => {
-    const tNow = Date.now();
-    const withSlot = appointments.filter((a) => a.slot?.slotTime);
-    const up: ApiAppointment[] = [];
-    const pa: ApiAppointment[] = [];
-    for (const a of withSlot) {
-      const t = new Date(a.slot!.slotTime).getTime();
-      const status = a.status.toLowerCase();
-      // Cancelled / completed luôn thuộc lịch sử (kể cả khi slot_time còn trong tương lai).
-      if (status === "cancelled" || status === "completed") {
-        pa.push(a);
-        continue;
-      }
-      if (t >= tNow) up.push(a);
-      else pa.push(a);
-    }
-    up.sort(
-      (a, b) =>
-        new Date(a.slot!.slotTime).getTime() -
-        new Date(b.slot!.slotTime).getTime(),
-    );
-    pa.sort(
-      (a, b) =>
-        new Date(b.slot!.slotTime).getTime() -
-        new Date(a.slot!.slotTime).getTime(),
-    );
-    return { upcoming: up, past: pa };
-  }, [appointments]);
+  const { upcoming, past } = useMemo(
+    () => partitionPatientAppointments(appointments, now),
+    [appointments, now],
+  );
 
   const completedCount = useMemo(
     () =>
@@ -436,32 +504,34 @@ export const Dashboard: React.FC<DashboardProps> = ({
   );
 
   const openMedicalRecordModal = async (appointmentId: string) => {
+    const request = recordRequests.current.begin();
     setRecordModalOpen(true);
     setRecordData(null);
     setRecordError(null);
     setRecordLoading(true);
     try {
       const r = await api.getPatientMedicalRecordByAppointment(appointmentId);
-      setRecordData(r);
+      if (recordRequests.current.isCurrent(request)) setRecordData(r);
     } catch (e) {
-      setRecordError(
-        e instanceof ApiRequestError
-          ? e.message
-          : e instanceof Error
+      if (recordRequests.current.isCurrent(request))
+        setRecordError(
+          e instanceof ApiRequestError
             ? e.message
-            : "Không tải được kết quả khám",
-      );
+            : e instanceof Error
+              ? e.message
+              : "Không tải được kết quả khám",
+        );
     } finally {
-      setRecordLoading(false);
+      if (recordRequests.current.isCurrent(request)) setRecordLoading(false);
     }
   };
 
   const closeMedicalRecordModal = () => {
+    recordRequests.current.invalidate();
     setRecordModalOpen(false);
-    setTimeout(() => {
-      setRecordData(null);
-      setRecordError(null);
-    }, 200);
+    setRecordData(null);
+    setRecordError(null);
+    setRecordLoading(false);
   };
 
   const openCancelModal = (apt: ApiAppointment) => {
@@ -470,13 +540,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setCancelError(null);
   };
   const closeCancelModal = () => {
-    if (cancelBusy) return;
+    if (cancelSubmitting.current) return;
     setCancelTarget(null);
     setCancelReason("");
     setCancelError(null);
   };
   const submitCancel = async () => {
-    if (!cancelTarget) return;
+    if (!cancelTarget || cancelSubmitting.current) return;
+    cancelSubmitting.current = true;
     setCancelBusy(true);
     setCancelError(null);
     try {
@@ -484,8 +555,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
         cancelTarget.id,
         cancelReason.trim() || null,
       );
-      const list = await api.getMyAppointments();
-      setAppointments(list);
+      setAppointments((rows) =>
+        rows.map((a) =>
+          a.id === cancelTarget.id
+            ? {
+                ...a,
+                status: "cancelled",
+                cancelReason: cancelReason.trim() || null,
+                cancelledAt: new Date().toISOString(),
+              }
+            : a,
+        ),
+      );
+      setAppointmentsRevision((n) => n + 1);
+      setPaymentsRevision((n) => n + 1);
       toast.success("Đã huỷ cuộc hẹn.");
       setCancelTarget(null);
       setCancelReason("");
@@ -498,6 +581,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             : "Không huỷ được cuộc hẹn",
       );
     } finally {
+      cancelSubmitting.current = false;
       setCancelBusy(false);
     }
   };
@@ -507,7 +591,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   return (
     <div className="min-h-[calc(100vh-4rem)] bg-gradient-to-b from-slate-50 via-white to-sky-50/30">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 lg:py-10 space-y-6">
-        <PatientAppointmentTools />
         <AdSlotSection placement="dashboard_user" aspect="6/1" />
         {/* HERO: Profile card */}
         {showPatientProfile && user && (
@@ -853,28 +936,28 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <StatCard
             icon={CalendarClock}
             label="Lịch sắp tới gần đây"
-            value={String(upcoming.length)}
+            value={appointmentsError ? "—" : String(upcoming.length)}
             tone="sky"
             loading={loadingAppointments}
           />
           <StatCard
             icon={CheckCircle2}
             label="Lượt hoàn tất gần đây"
-            value={String(completedCount)}
+            value={appointmentsError ? "—" : String(completedCount)}
             tone="emerald"
             loading={loadingAppointments}
           />
           <StatCard
             icon={Receipt}
             label="Đã thanh toán trong danh sách"
-            value={String(paidPaymentCount)}
+            value={paymentsError ? "—" : String(paidPaymentCount)}
             tone="violet"
             loading={loadingPayments}
           />
           <StatCard
             icon={Wallet}
             label="Đã chi trong danh sách"
-            value={formatVnd(totalSpent)}
+            value={paymentsError ? "—" : formatVnd(totalSpent)}
             tone="amber"
             small
             loading={loadingPayments}
@@ -906,11 +989,49 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 active={activeTab === "payments"}
                 onClick={() => setActiveTab("payments")}
               />
+              <TabButton
+                icon={FileText}
+                label="Hồ sơ khám"
+                active={activeTab === "records"}
+                onClick={() => setActiveTab("records")}
+              />
             </nav>
           </div>
 
           <div className="p-5 sm:p-6">
-            {activeTab === "upcoming" && (
+            {(activeTab === "upcoming" || activeTab === "history") && (
+              <>
+                <PatientPagination
+                  page={appointmentsPage}
+                  count={appointments.length}
+                  loading={loadingAppointments}
+                  error={Boolean(appointmentsError)}
+                  onChange={setAppointmentsPage}
+                />
+                {appointmentsError ? (
+                  <PatientLoadError
+                    message={appointmentsError}
+                    onRetry={() => setAppointmentsRevision((n) => n + 1)}
+                  />
+                ) : (
+                  <PatientAppointmentTools
+                    key={appointmentsPage}
+                    appointments={appointments}
+                    loading={loadingAppointments}
+                    onChanged={(changed) => {
+                      setAppointments((rows) =>
+                        rows.map((a) => (a.id === changed.id ? changed : a)),
+                      );
+                      setAppointmentsRevision((n) => n + 1);
+                      toast.success(
+                        "Đã đổi lịch khám. Tiền cọc được giữ nguyên.",
+                      );
+                    }}
+                  />
+                )}
+              </>
+            )}
+            {activeTab === "upcoming" && !appointmentsError && (
               <UpcomingTab
                 upcoming={upcoming}
                 loading={loadingAppointments}
@@ -918,7 +1039,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 onCancel={openCancelModal}
               />
             )}
-            {activeTab === "history" && (
+            {activeTab === "history" && !appointmentsError && (
               <HistoryTab
                 past={past}
                 loading={loadingAppointments}
@@ -927,30 +1048,91 @@ export const Dashboard: React.FC<DashboardProps> = ({
             )}
             {activeTab === "payments" && (
               <>
-                <PaymentsTab
-                  payments={filteredPayments}
+                {paymentsError ? (
+                  <PatientLoadError
+                    message={paymentsError}
+                    onRetry={() => setPaymentsRevision((n) => n + 1)}
+                  />
+                ) : (
+                  <PaymentsTab
+                    payments={filteredPayments}
+                    loading={loadingPayments}
+                    filter={paymentFilter}
+                    onChangeFilter={setPaymentFilter}
+                    totalCount={payments.length}
+                  />
+                )}
+                <PatientPagination
+                  page={paymentsPage}
+                  count={payments.length}
                   loading={loadingPayments}
-                  filter={paymentFilter}
-                  onChangeFilter={setPaymentFilter}
-                  totalCount={payments.length}
+                  error={Boolean(paymentsError)}
+                  onChange={setPaymentsPage}
                 />
-                <div className="flex gap-4 items-center mt-4">
-                  <button
-                    disabled={paymentsPage === 1 || loadingPayments}
-                    onClick={() => setPaymentsPage((p) => p - 1)}
-                  >
-                    Trang trước
-                  </button>
-                  <span>Trang {paymentsPage}</span>
-                  <button
-                    disabled={payments.length < 50 || loadingPayments}
-                    onClick={() => setPaymentsPage((p) => p + 1)}
-                  >
-                    Trang sau
-                  </button>
-                </div>
               </>
             )}
+            {activeTab === "records" &&
+              (recordsLoading ? (
+                <p role="status">Đang tải hồ sơ khám…</p>
+              ) : recordsError ? (
+                <PatientLoadError
+                  message={recordsError}
+                  onRetry={() => setRecordsRevision((n) => n + 1)}
+                />
+              ) : (
+                <>
+                  <p className="mb-4 text-sm text-slate-500">
+                    Hồ sơ mới nhất, bao gồm các lượt khám trực tiếp tại phòng
+                    khám (tối đa 200 hồ sơ).
+                  </p>
+                  {records.length === 0 ? (
+                    <p>Chưa có hồ sơ khám được ghi nhận.</p>
+                  ) : (
+                    <ul className="space-y-3">
+                      {records.map((record) => (
+                        <li
+                          key={record.id}
+                          className="rounded-xl border border-slate-200 p-4 flex flex-wrap items-center gap-3"
+                        >
+                          <div className="flex-1 min-w-0">
+                            <p className="font-semibold">
+                              {record.doctor
+                                ? formatDoctorName(record.doctor.fullName)
+                                : "Bác sĩ"}
+                            </p>
+                            <p className="text-sm text-slate-500">
+                              {formatFullDateTimeVi(
+                                record.slotTime ?? record.createdAt,
+                              )}
+                              {!record.appointmentId ? " · Khám trực tiếp" : ""}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            className="rounded-lg border px-3 py-2 text-primary"
+                            onClick={() => {
+                              recordRequests.current.invalidate();
+                              setRecordData(record);
+                              setRecordError(null);
+                              setRecordLoading(false);
+                              setRecordModalOpen(true);
+                            }}
+                          >
+                            Xem kết quả khám
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <button
+                    type="button"
+                    className="mt-4 text-primary underline"
+                    onClick={() => setRecordsRevision((n) => n + 1)}
+                  >
+                    Tải lại hồ sơ
+                  </button>
+                </>
+              ))}
           </div>
         </section>
       </div>
@@ -975,6 +1157,66 @@ export const Dashboard: React.FC<DashboardProps> = ({
     </div>
   );
 };
+
+function PatientLoadError({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div
+      role="alert"
+      className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 my-3"
+    >
+      <p>{message}</p>
+      <button
+        type="button"
+        className="mt-2 font-semibold underline"
+        onClick={onRetry}
+      >
+        Thử lại
+      </button>
+    </div>
+  );
+}
+
+function PatientPagination({
+  page,
+  count,
+  loading,
+  error,
+  onChange,
+}: {
+  page: number;
+  count: number;
+  loading: boolean;
+  error: boolean;
+  onChange: (page: number) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-4 items-center my-4 text-sm">
+      <button
+        type="button"
+        className="text-primary disabled:text-slate-400"
+        disabled={page === 1 || loading}
+        onClick={() => onChange(page - 1)}
+      >
+        Trang trước
+      </button>
+      <span>Trang {page} · Tối đa 50 mục mỗi trang</span>
+      <button
+        type="button"
+        className="text-primary disabled:text-slate-400"
+        disabled={count < 50 || loading || error || page >= 100000}
+        onClick={() => onChange(page + 1)}
+      >
+        Trang sau
+      </button>
+    </div>
+  );
+}
 
 interface StatCardProps {
   icon: React.ComponentType<{ className?: string }>;
@@ -1547,8 +1789,8 @@ const CancelAppointmentModal: React.FC<CancelAppointmentModalProps> = ({
               </p>
               <p className="text-xs text-amber-800 mt-1 leading-relaxed">
                 Cuộc hẹn này đã được đặt cọc thành công. Theo chính sách hiện
-                tại, **huỷ lịch sẽ mất tiền cọc** (cọc đã trả là phí giữ chỗ,
-                không hoàn lại).
+                tại, <strong>huỷ lịch sẽ mất tiền cọc</strong> (cọc đã trả là
+                phí giữ chỗ, không hoàn lại).
               </p>
             </div>
           ) : (
